@@ -125,16 +125,48 @@ function parseErrorStatus(error: unknown): { status: number; message: string } {
   return { status: 500, message: rawMessage };
 }
 
-async function generateVoiceoverWav(
-  text: string,
-  voiceId: VoiceId,
-  speed: SpeechSpeed
-): Promise<Buffer> {
-  const persona = VOICE_PERSONAS[voiceId];
-  const style = speed === 'slow' ? persona.slowStyle : persona.normalStyle;
+type SpeechMode = 'word' | 'question' | 'feedback';
 
+const MAX_CONCURRENT_TTS = 2;
+let activeTtsCount = 0;
+const ttsWaitQueue: Array<() => void> = [];
+
+async function withTtsSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeTtsCount >= MAX_CONCURRENT_TTS) {
+    await new Promise<void>((resolve) => {
+      ttsWaitQueue.push(resolve);
+    });
+  }
+  activeTtsCount += 1;
+  try {
+    return await task();
+  } finally {
+    activeTtsCount -= 1;
+    const next = ttsWaitQueue.shift();
+    if (next) next();
+  }
+}
+
+function isRateLimitError(error: unknown): boolean {
+  const errObj = error as {
+    status?: number;
+    code?: number;
+    message?: string;
+    error?: { code?: number; message?: string };
+  };
+  const status = Number(errObj?.status ?? errObj?.code ?? errObj?.error?.code);
+  const msg = errObj?.error?.message || errObj?.message || '';
+  return status === 429 || /RESOURCE_EXHAUSTED|quota|rate/i.test(msg);
+}
+
+async function callTtsModel(
+  model: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts',
+  text: string,
+  baseVoice: VoicePersona['baseVoice'],
+  style: string
+): Promise<Buffer> {
   const interaction = await audioAi.interactions.create({
-    model: 'gemini-3.8-flash-tts',
+    model,
     input: [
       {
         type: 'text',
@@ -152,7 +184,7 @@ async function generateVoiceoverWav(
       speech_config: [
         {
           language: 'en-US',
-          voice: persona.baseVoice,
+          voice: baseVoice,
         },
       ],
     },
@@ -165,6 +197,45 @@ async function generateVoiceoverWav(
   }
 
   return Buffer.from(audio.data, 'base64');
+}
+
+async function generateVoiceoverWav(
+  text: string,
+  voiceId: VoiceId,
+  speed: SpeechSpeed,
+  mode: SpeechMode
+): Promise<Buffer> {
+  const persona = VOICE_PERSONAS[voiceId];
+  const baseStyle = speed === 'slow' ? persona.slowStyle : persona.normalStyle;
+  let style = baseStyle;
+  if (mode === 'question') {
+    style = `${baseStyle}. Read this quiz question clearly and warmly; pronounce the English words naturally and pronounce the uppercase Indonesian vocabulary word with natural Indonesian syllable stress.`;
+  } else if (mode === 'feedback') {
+    style = `${baseStyle}. Speak this encouraging answer feedback warmly and clearly for a young child; pronounce the English words naturally and pronounce any uppercase Indonesian word with natural Indonesian syllable stress.`;
+  }
+
+  return withTtsSlot(async () => {
+    try {
+      return await callTtsModel(
+        'gemini-3.8-flash-tts',
+        text,
+        persona.baseVoice,
+        style
+      );
+    } catch (primaryError) {
+      if (!isRateLimitError(primaryError)) {
+        throw primaryError;
+      }
+      // Fall back to the higher-throughput TTS model with the same voice & style
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      return callTtsModel(
+        'gemini-3.8-flash-lite-tts',
+        text,
+        persona.baseVoice,
+        style
+      );
+    }
+  });
 }
 
 const inFlightRequests = new Map<string, Promise<Buffer>>();
@@ -190,6 +261,7 @@ async function startServer(): Promise<void> {
       const rawText = req.body?.text;
       const rawVoiceId = req.body?.voiceId;
       const rawSpeed = req.body?.speed;
+      const rawMode = req.body?.mode;
 
       if (typeof rawText !== 'string') {
         res.status(400).json({ error: 'Please provide text to speak.' });
@@ -197,9 +269,9 @@ async function startServer(): Promise<void> {
       }
 
       const text = rawText.trim().replace(/\s+/g, ' ');
-      if (!text || text.length > 120) {
+      if (!text || text.length > 240) {
         res.status(400).json({
-          error: 'Text must be between 1 and 120 characters.',
+          error: 'Text must be between 1 and 240 characters.',
         });
         return;
       }
@@ -213,7 +285,9 @@ async function startServer(): Promise<void> {
 
       const voiceId = rawVoiceId as VoiceId;
       const speed: SpeechSpeed = rawSpeed === 'slow' ? 'slow' : 'normal';
-      const cacheKey = `${voiceId}:${speed}:${text.toLowerCase()}`;
+      const mode: SpeechMode =
+        rawMode === 'question' || rawMode === 'feedback' ? rawMode : 'word';
+      const cacheKey = `${voiceId}:${speed}:${mode}:${text.toLowerCase()}`;
 
       const cached = getCachedAudio(cacheKey);
       if (cached) {
@@ -225,7 +299,7 @@ async function startServer(): Promise<void> {
 
       let pending = inFlightRequests.get(cacheKey);
       if (!pending) {
-        pending = generateVoiceoverWav(text, voiceId, speed)
+        pending = generateVoiceoverWav(text, voiceId, speed, mode)
           .then((buffer) => {
             setCachedAudio(cacheKey, buffer);
             return buffer;

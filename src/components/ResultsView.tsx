@@ -14,6 +14,7 @@ import { getVoiceOption, type VoiceId } from '../data/voices';
 import { analyzeQuizPerformance, type GradeInfo } from '../lib/grading';
 import { speakEnglish, type SpeechSpeed } from '../lib/speech';
 import type { AnsweredRecord } from './QuizStage';
+import { ObjectPicture } from './ObjectPicture';
 import { SoundWave } from './SoundWave';
 
 interface ResultsViewProps {
@@ -324,18 +325,24 @@ export function ResultsView({
                   key={record.question.id}
                   className="flex items-center justify-between gap-4 px-5 py-3.5 sm:px-6"
                 >
-                  <div className="flex min-w-0 items-start gap-3.5 sm:items-center">
+                  <div className="flex min-w-0 items-center gap-3">
                     {record.isCorrect ? (
                       <CheckCircle2
-                        className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 sm:mt-0"
+                        className="h-5 w-5 shrink-0 text-emerald-600"
                         aria-label="Correct"
                       />
                     ) : (
                       <XCircle
-                        className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 sm:mt-0"
+                        className="h-5 w-5 shrink-0 text-amber-600"
                         aria-label="Needs practice"
                       />
                     )}
+
+                    <ObjectPicture
+                      wordKey={record.question.indonesian}
+                      alt={record.question.correctEnglish}
+                      size="sm"
+                    />
 
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">

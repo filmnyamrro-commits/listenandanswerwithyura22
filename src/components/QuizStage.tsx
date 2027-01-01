@@ -27,8 +27,10 @@ import {
   prefetchVoiceover,
   speakEnglish,
   stopSpeech,
+  unlockAudioPlayback,
   type SpeechSpeed,
 } from '../lib/speech';
+import { ObjectPicture } from './ObjectPicture';
 import { SoundWave } from './SoundWave';
 
 export interface AnsweredRecord {
@@ -96,6 +98,45 @@ const LETTER_PALETTES: Record<
   },
 };
 
+function buildFeedbackDetails(params: {
+  playerName: string;
+  question: QuizQuestion;
+  selectedWord: string;
+  selectedLetter: 'A' | 'B' | 'C' | 'D';
+  heardCount: number;
+  isCorrect: boolean;
+  encouragement: string;
+}): { spokenText: string; coachingNote: string } {
+  const {
+    playerName,
+    question,
+    selectedWord,
+    heardCount,
+    isCorrect,
+    encouragement,
+  } = params;
+  const nameSuffix = playerName ? `, ${playerName}` : '';
+
+  if (isCorrect) {
+    const coachingNote =
+      heardCount === 4
+        ? 'Great habit: you listened to all 4 speaker buttons before choosing.'
+        : 'Well done! For an extra challenge, try listening to all 4 speakers every time.';
+    const spokenText = `Correct! ${encouragement.replace(/!$/, '')}${nameSuffix}. ${question.indonesian} in English is ${question.correctEnglish}.`;
+    return { spokenText, coachingNote };
+  }
+
+  let coachingNote = `Replay ${question.correctEnglish} and ${selectedWord} above to hear the difference clearly.`;
+  if (heardCount < 4) {
+    coachingNote = `You listened to ${heardCount} of 4 speakers. Try hearing all four choices before choosing next time.`;
+  } else if (question.correctEnglish.length >= 7) {
+    coachingNote = `${question.correctEnglish} is a longer word. Switching to Slow Speed helps you catch every sound.`;
+  }
+
+  const spokenText = `Not quite${nameSuffix}. You picked ${selectedWord}, but ${question.indonesian} in English is ${question.correctEnglish}. Keep listening!`;
+  return { spokenText, coachingNote };
+}
+
 export function QuizStage({
   playerName,
   category,
@@ -111,7 +152,7 @@ export function QuizStage({
   const [selectedLetter, setSelectedLetter] = useState<'A' | 'B' | 'C' | 'D' | null>(null);
   const [heardLetters, setHeardLetters] = useState<ReadonlyArray<'A' | 'B' | 'C' | 'D'>>([]);
   const [activeAudioSlot, setActiveAudioSlot] = useState<
-    'A' | 'B' | 'C' | 'D' | 'reveal' | null
+    'A' | 'B' | 'C' | 'D' | 'question' | 'feedback' | 'reveal' | null
   >(null);
   const [activeAudioStatus, setActiveAudioStatus] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -121,9 +162,11 @@ export function QuizStage({
 
   const revealTimerRef = useRef<number | null>(null);
   const question = questions[currentIndex];
+  const nextQuestion = questions[currentIndex + 1];
   const totalQuestions = questions.length;
   const isLastQuestion = currentIndex === totalQuestions - 1;
   const progressPercent = ((currentIndex + (submitted ? 1 : 0)) / totalQuestions) * 100;
+  const questionText = question ? `What is ${question.indonesian} in English?` : '';
 
   useEffect(() => {
     return () => {
@@ -134,14 +177,6 @@ export function QuizStage({
     };
   }, []);
 
-  // Quietly prefetch the 4 English audio options for the current question
-  useEffect(() => {
-    if (!question) return;
-    question.options.forEach((opt) => {
-      prefetchVoiceover(opt.word, voiceId, speed);
-    });
-  }, [question, voiceId, speed]);
-
   const clearRevealTimer = () => {
     if (revealTimerRef.current !== null) {
       window.clearTimeout(revealTimerRef.current);
@@ -149,8 +184,78 @@ export function QuizStage({
     }
   };
 
+  const playQuestionAudio = useCallback(
+    (text: string, silentAutoplay: boolean) => {
+      clearRevealTimer();
+      setAudioError(null);
+      speakEnglish(text, voiceId, speed, {
+        mode: 'question',
+        silentAutoplay,
+        onLoading: () => {
+          setActiveAudioSlot('question');
+          setActiveAudioStatus('loading');
+        },
+        onStart: () => {
+          setActiveAudioSlot('question');
+          setActiveAudioStatus('playing');
+        },
+        onEnd: () => {
+          setActiveAudioSlot((current) =>
+            current === 'question' ? null : current
+          );
+          setActiveAudioStatus('idle');
+        },
+        onError: (message) => {
+          setActiveAudioSlot((current) =>
+            current === 'question' ? null : current
+          );
+          setActiveAudioStatus('idle');
+          if (!silentAutoplay) {
+            setAudioError(message);
+          }
+        },
+      });
+    },
+    [voiceId, speed]
+  );
+
+  // Automatically read every question on entry, then gently stagger prefetching
+  useEffect(() => {
+    if (!question) return;
+
+    const timers: number[] = [];
+
+    if (!submitted) {
+      playQuestionAudio(`What is ${question.indonesian} in English?`, true);
+
+      question.options.forEach((opt, idx) => {
+        const timer = window.setTimeout(() => {
+          prefetchVoiceover(opt.word, voiceId, speed, 'word');
+        }, 500 + idx * 450);
+        timers.push(timer);
+      });
+
+      if (nextQuestion) {
+        const nextTimer = window.setTimeout(() => {
+          prefetchVoiceover(
+            `What is ${nextQuestion.indonesian} in English?`,
+            voiceId,
+            speed,
+            'question'
+          );
+        }, 2600);
+        timers.push(nextTimer);
+      }
+    }
+
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [question, nextQuestion, voiceId, speed, submitted, playQuestionAudio]);
+
   const playOptionAudio = useCallback(
     (option: QuizOption) => {
+      unlockAudioPlayback();
       clearRevealTimer();
       setAudioError(null);
 
@@ -163,6 +268,7 @@ export function QuizStage({
       }
 
       speakEnglish(option.word, voiceId, speed, {
+        mode: 'word',
         onLoading: () => {
           setActiveAudioSlot(option.letter);
           setActiveAudioStatus('loading');
@@ -189,10 +295,43 @@ export function QuizStage({
     [voiceId, speed, submitted]
   );
 
+  const playSpokenFeedback = useCallback(
+    (text: string) => {
+      setAudioError(null);
+      speakEnglish(text, voiceId, speed, {
+        mode: 'feedback',
+        onLoading: () => {
+          setActiveAudioSlot('feedback');
+          setActiveAudioStatus('loading');
+        },
+        onStart: () => {
+          setActiveAudioSlot('feedback');
+          setActiveAudioStatus('playing');
+        },
+        onEnd: () => {
+          setActiveAudioSlot((current) =>
+            current === 'feedback' ? null : current
+          );
+          setActiveAudioStatus('idle');
+        },
+        onError: (message) => {
+          setActiveAudioSlot((current) =>
+            current === 'feedback' ? null : current
+          );
+          setActiveAudioStatus('idle');
+          setAudioError(message);
+        },
+      });
+    },
+    [voiceId, speed]
+  );
+
   const playCorrectRevealAudio = useCallback(
     (word: string) => {
+      unlockAudioPlayback();
       setAudioError(null);
       speakEnglish(word, voiceId, speed, {
+        mode: 'word',
         onLoading: () => {
           setActiveAudioSlot('reveal');
           setActiveAudioStatus('loading');
@@ -218,8 +357,21 @@ export function QuizStage({
   const handleSubmit = useCallback(() => {
     if (!selectedLetter || submitted || !question) return;
 
+    unlockAudioPlayback();
     const chosenOption = question.options.find((opt) => opt.letter === selectedLetter);
+    const selectedWord = chosenOption?.word ?? '';
     const isCorrect = Boolean(chosenOption?.isCorrect);
+    const encouragement = pickEncouragement(isCorrect, currentIndex);
+
+    const { spokenText } = buildFeedbackDetails({
+      playerName,
+      question,
+      selectedWord,
+      selectedLetter,
+      heardCount: heardLetters.length,
+      isCorrect,
+      encouragement,
+    });
 
     setSubmitted(true);
     setActiveAudioSlot(null);
@@ -233,7 +385,7 @@ export function QuizStage({
     const newRecord: AnsweredRecord = {
       question,
       selectedLetter,
-      selectedWord: chosenOption?.word ?? '',
+      selectedWord,
       heardCount: heardLetters.length,
       isCorrect,
     };
@@ -243,11 +395,20 @@ export function QuizStage({
 
     clearRevealTimer();
     revealTimerRef.current = window.setTimeout(() => {
-      playCorrectRevealAudio(question.correctEnglish);
-    }, 340);
-  }, [selectedLetter, submitted, question, heardLetters.length, playCorrectRevealAudio]);
+      playSpokenFeedback(spokenText);
+    }, 320);
+  }, [
+    selectedLetter,
+    submitted,
+    question,
+    currentIndex,
+    playerName,
+    heardLetters.length,
+    playSpokenFeedback,
+  ]);
 
   const handleNext = useCallback(() => {
+    unlockAudioPlayback();
     clearRevealTimer();
     stopSpeech();
     setActiveAudioSlot(null);
@@ -286,6 +447,10 @@ export function QuizStage({
       } else if (key === 'D' || key === '4') {
         event.preventDefault();
         playOptionAudio(question.options[3]);
+      } else if (key === 'Q') {
+        event.preventDefault();
+        unlockAudioPlayback();
+        playQuestionAudio(questionText, false);
       } else if (event.key === 'Enter') {
         if (!submitted && selectedLetter) {
           event.preventDefault();
@@ -299,13 +464,43 @@ export function QuizStage({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [question, playOptionAudio, submitted, selectedLetter, handleSubmit, handleNext]);
+  }, [
+    question,
+    questionText,
+    playOptionAudio,
+    playQuestionAudio,
+    submitted,
+    selectedLetter,
+    handleSubmit,
+    handleNext,
+  ]);
 
   if (!question) return null;
 
   const currentRecord = records[currentIndex];
   const isCorrectAnswer = submitted ? Boolean(currentRecord?.isCorrect) : false;
   const encouragement = pickEncouragement(isCorrectAnswer, currentIndex);
+  const feedbackDetails =
+    submitted && currentRecord
+      ? buildFeedbackDetails({
+          playerName,
+          question,
+          selectedWord: currentRecord.selectedWord,
+          selectedLetter: currentRecord.selectedLetter,
+          heardCount: currentRecord.heardCount,
+          isCorrect: currentRecord.isCorrect,
+          encouragement,
+        })
+      : null;
+
+  const isQuestionLoading =
+    activeAudioSlot === 'question' && activeAudioStatus === 'loading';
+  const isQuestionPlaying =
+    activeAudioSlot === 'question' && activeAudioStatus === 'playing';
+  const isFeedbackLoading =
+    activeAudioSlot === 'feedback' && activeAudioStatus === 'loading';
+  const isFeedbackPlaying =
+    activeAudioSlot === 'feedback' && activeAudioStatus === 'playing';
 
   return (
     <main className="mx-auto w-full max-w-4xl px-5 pb-14 pt-6 sm:px-8 sm:pt-8">
@@ -349,6 +544,7 @@ export function QuizStage({
             onChange={(event) => {
               const next = event.target.value;
               if (isValidVoiceId(next)) {
+                unlockAudioPlayback();
                 stopSpeech();
                 setActiveAudioSlot(null);
                 setActiveAudioStatus('idle');
@@ -368,6 +564,7 @@ export function QuizStage({
           <button
             type="button"
             onClick={() => {
+              unlockAudioPlayback();
               stopSpeech();
               setActiveAudioSlot(null);
               setActiveAudioStatus('idle');
@@ -399,27 +596,67 @@ export function QuizStage({
         />
       </div>
 
-      <section className="mt-8 text-center sm:mt-10" aria-live="polite">
-        <p className="font-display text-lg font-medium text-slate-600 sm:text-xl">
-          What is
-        </p>
-        <h1 className="font-display mt-1 text-5xl font-bold tracking-tight text-slate-900 sm:text-6xl [text-wrap:balance]">
-          {question.indonesian}
-        </h1>
-        <p className="font-display mt-1 text-lg font-medium text-slate-600 sm:text-xl">
-          in English?
-        </p>
-        <p className="mt-3 text-sm text-slate-500">
-          {submitted
-            ? 'Tap any speaker button to hear and compare the English words.'
-            : 'Tap each speaker button to listen. Choose the matching sound.'}
-        </p>
+      <section
+        className="mx-auto mt-7 flex max-w-2xl flex-col items-center justify-center gap-5 sm:mt-9 sm:flex-row sm:gap-8"
+        aria-live="polite"
+      >
+        <ObjectPicture
+          wordKey={question.indonesian}
+          alt={question.indonesian}
+          size="lg"
+        />
+
+        <div className="text-center sm:text-left">
+          <p className="font-display text-lg font-medium text-slate-600">
+            What is
+          </p>
+          <h1 className="font-display mt-0.5 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl [text-wrap:balance]">
+            {question.indonesian}
+          </h1>
+          <p className="font-display mt-0.5 text-lg font-medium text-slate-600">
+            in English?
+          </p>
+
+          <button
+            type="button"
+            onClick={() => {
+              unlockAudioPlayback();
+              playQuestionAudio(questionText, false);
+            }}
+            className={`mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-200 ${
+              isQuestionPlaying || isQuestionLoading
+                ? 'border-sky-400 bg-sky-50 text-sky-800'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50'
+            }`}
+          >
+            {isQuestionLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin text-sky-700" aria-hidden="true" />
+            ) : isQuestionPlaying ? (
+              <SoundWave className="h-4 gap-0.5 text-sky-600" barClassName="w-1 bg-sky-600" />
+            ) : (
+              <RotateCcw className="h-4 w-4 text-sky-700" aria-hidden="true" />
+            )}
+            <span>
+              {isQuestionLoading
+                ? 'Preparing question...'
+                : isQuestionPlaying
+                  ? 'Reading question...'
+                  : 'Replay Question'}
+            </span>
+          </button>
+        </div>
       </section>
+
+      <p className="mt-5 text-center text-sm text-slate-500">
+        {submitted
+          ? 'Tap any speaker button to hear and compare the English words.'
+          : 'Tap each speaker button to listen. Choose the matching sound.'}
+      </p>
 
       {audioError && (
         <div
           role="alert"
-          className="mx-auto mt-5 flex max-w-2xl items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-900"
+          className="mx-auto mt-4 flex max-w-2xl items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-900"
         >
           <AlertCircle className="h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
           <span>{audioError}</span>
@@ -427,7 +664,7 @@ export function QuizStage({
       )}
 
       <section
-        className="mx-auto mt-7 grid max-w-2xl grid-cols-2 gap-4 sm:mt-9 sm:gap-5"
+        className="mx-auto mt-5 grid max-w-2xl grid-cols-2 gap-4 sm:mt-6 sm:gap-5"
         aria-label="Audio answer options"
       >
         {question.options.map((option, idx) => {
@@ -497,7 +734,7 @@ export function QuizStage({
               onClick={() => playOptionAudio(option)}
               aria-label={accessibleLabel}
               aria-pressed={!submitted ? isSelected : undefined}
-              className={`group relative flex min-h-[168px] flex-col items-center justify-between rounded-3xl border-2 p-5 text-center shadow-[0_5px_0_rgba(15,23,42,0.06)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300 active:translate-y-0.5 active:shadow-[0_2px_0_rgba(15,23,42,0.06)] sm:min-h-[196px] sm:p-6 ${cardClass}`}
+              className={`group relative flex min-h-[164px] flex-col items-center justify-between rounded-3xl border-2 p-5 text-center shadow-[0_5px_0_rgba(15,23,42,0.06)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300 active:translate-y-0.5 active:shadow-[0_2px_0_rgba(15,23,42,0.06)] sm:min-h-[188px] sm:p-6 ${cardClass}`}
             >
               <div className="flex w-full items-center justify-between">
                 <span
@@ -594,60 +831,103 @@ export function QuizStage({
                 : 'border-amber-200 bg-amber-50/90'
             }`}
           >
-            <div className="flex flex-col items-center justify-between gap-5 sm:flex-row sm:items-center">
-              <div className="flex items-start gap-4 text-left">
-                {isCorrectAnswer ? (
-                  <CheckCircle2
-                    className="mt-0.5 h-9 w-9 shrink-0 text-emerald-700"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <XCircle
-                    className="mt-0.5 h-9 w-9 shrink-0 text-amber-700"
-                    aria-hidden="true"
-                  />
-                )}
+            <div className="flex items-start gap-4 text-left">
+              {isCorrectAnswer ? (
+                <CheckCircle2
+                  className="mt-0.5 h-9 w-9 shrink-0 text-emerald-700"
+                  aria-hidden="true"
+                />
+              ) : (
+                <XCircle
+                  className="mt-0.5 h-9 w-9 shrink-0 text-amber-700"
+                  aria-hidden="true"
+                />
+              )}
 
-                <div>
-                  <div
-                    className={`font-display text-xl font-bold ${
-                      isCorrectAnswer ? 'text-emerald-900' : 'text-amber-950'
-                    }`}
-                  >
-                    {isCorrectAnswer ? 'Correct!' : 'Not quite right'} · {encouragement}
-                  </div>
-                  <p className="mt-1.5 text-base text-slate-700">
-                    <span className="font-semibold text-slate-900">
-                      {question.indonesian}
-                    </span>{' '}
-                    in English is{' '}
-                    <span className="font-display text-xl font-bold text-slate-950">
-                      {question.correctEnglish}
-                    </span>{' '}
-                    <span className="text-sm text-slate-600">
-                      (Speaker {question.correctLetter})
-                    </span>
-                  </p>
+              <div className="min-w-0 flex-1">
+                <div
+                  className={`font-display text-xl font-bold ${
+                    isCorrectAnswer ? 'text-emerald-900' : 'text-amber-950'
+                  }`}
+                >
+                  {isCorrectAnswer ? 'Correct!' : 'Not quite right'} · {encouragement}
+                  {playerName ? ` (${playerName})` : ''}
                 </div>
-              </div>
 
-              <button
-                type="button"
-                onClick={() => playCorrectRevealAudio(question.correctEnglish)}
-                className="inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 whitespace-nowrap transition-colors hover:border-sky-400 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-              >
-                {activeAudioSlot === 'reveal' && activeAudioStatus === 'loading' ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-sky-700" aria-hidden="true" />
-                ) : activeAudioSlot === 'reveal' && activeAudioStatus === 'playing' ? (
-                  <SoundWave className="h-4 gap-0.5 text-sky-600" barClassName="w-1 bg-sky-600" />
-                ) : (
-                  <RotateCcw className="h-4 w-4 text-sky-700" aria-hidden="true" />
+                <p className="mt-1.5 text-base text-slate-800">
+                  {!isCorrectAnswer && currentRecord ? (
+                    <>
+                      You picked{' '}
+                      <span className="font-semibold text-rose-800">
+                        {currentRecord.selectedWord}
+                      </span>{' '}
+                      (Speaker {currentRecord.selectedLetter}), and{' '}
+                    </>
+                  ) : null}
+                  <span className="font-semibold text-slate-900">
+                    {question.indonesian}
+                  </span>{' '}
+                  in English is{' '}
+                  <span className="font-display text-xl font-bold text-slate-950">
+                    {question.correctEnglish}
+                  </span>{' '}
+                  <span className="text-sm text-slate-600">
+                    (Speaker {question.correctLetter})
+                  </span>
+                </p>
+
+                {feedbackDetails && (
+                  <p className="mt-2 text-sm text-slate-700">
+                    {feedbackDetails.coachingNote}
+                  </p>
                 )}
-                <span>Play Word</span>
-              </button>
+              </div>
             </div>
 
-            <div className="mt-6 flex justify-center sm:justify-end">
+            <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {feedbackDetails && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockAudioPlayback();
+                      playSpokenFeedback(feedbackDetails.spokenText);
+                    }}
+                    className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 whitespace-nowrap transition-colors hover:border-sky-400 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                  >
+                    {isFeedbackLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-sky-700" aria-hidden="true" />
+                    ) : isFeedbackPlaying ? (
+                      <SoundWave className="h-4 gap-0.5 text-sky-600" barClassName="w-1 bg-sky-600" />
+                    ) : (
+                      <Volume2 className="h-4 w-4 text-sky-700" aria-hidden="true" />
+                    )}
+                    <span>
+                      {isFeedbackLoading
+                        ? 'Loading...'
+                        : isFeedbackPlaying
+                          ? 'Speaking...'
+                          : 'Replay Feedback'}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => playCorrectRevealAudio(question.correctEnglish)}
+                  className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 whitespace-nowrap transition-colors hover:border-sky-400 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+                >
+                  {activeAudioSlot === 'reveal' && activeAudioStatus === 'loading' ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-sky-700" aria-hidden="true" />
+                  ) : activeAudioSlot === 'reveal' && activeAudioStatus === 'playing' ? (
+                    <SoundWave className="h-4 gap-0.5 text-sky-600" barClassName="w-1 bg-sky-600" />
+                  ) : (
+                    <RotateCcw className="h-4 w-4 text-sky-700" aria-hidden="true" />
+                  )}
+                  <span>Play Word</span>
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={handleNext}

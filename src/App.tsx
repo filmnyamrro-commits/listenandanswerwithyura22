@@ -7,7 +7,7 @@ import {
   type QuizQuestion,
 } from './data/vocabulary';
 import type { VoiceId } from './data/voices';
-import { stopSpeech, type SpeechSpeed } from './lib/speech';
+import { stopSpeech, unlockAudioPlayback, type SpeechSpeed } from './lib/speech';
 import {
   loadStoredState,
   recordCategoryResult,
@@ -66,6 +66,7 @@ export default function App() {
     }
 
     setNameError(null);
+    unlockAudioPlayback();
     stopSpeech();
     setActiveCategoryId(categoryId);
     setQuestions(buildQuizQuestions(categoryId));

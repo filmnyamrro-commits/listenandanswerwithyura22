@@ -1,51 +1,79 @@
 import type { VoiceId } from '../data/voices';
 
 export type SpeechSpeed = 'normal' | 'slow';
+export type SpeechMode = 'word' | 'question' | 'feedback';
 
 export interface SpeakCallbacks {
+  mode?: SpeechMode;
+  silentAutoplay?: boolean;
   onLoading?: () => void;
   onStart?: () => void;
   onEnd?: () => void;
   onError?: (message: string) => void;
 }
 
-const MAX_CLIENT_CACHE = 240;
-const audioUrlCache = new Map<string, string>();
-const inFlightFetches = new Map<string, Promise<string>>();
+const MAX_CLIENT_CACHE = 320;
+const audioBufferDataCache = new Map<string, ArrayBuffer>();
+const inFlightFetches = new Map<string, Promise<ArrayBuffer>>();
 
 let activeToken = 0;
-let activeAudio: HTMLAudioElement | null = null;
+let activeSource: AudioBufferSourceNode | null = null;
+let activeHtmlAudio: HTMLAudioElement | null = null;
 let sharedAudioContext: AudioContext | null = null;
 
-function buildCacheKey(text: string, voiceId: VoiceId, speed: SpeechSpeed): string {
-  return `${voiceId}:${speed}:${text.trim().toLowerCase()}`;
-}
-
-function cacheBlobUrl(key: string, url: string): void {
-  if (audioUrlCache.size >= MAX_CLIENT_CACHE) {
-    const oldestKey = audioUrlCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      const oldUrl = audioUrlCache.get(oldestKey);
-      if (oldUrl) {
-        URL.revokeObjectURL(oldUrl);
-      }
-      audioUrlCache.delete(oldestKey);
-    }
-  }
-  audioUrlCache.set(key, url);
-}
-
-async function fetchVoiceoverUrl(
+function buildCacheKey(
   text: string,
   voiceId: VoiceId,
-  speed: SpeechSpeed
-): Promise<string> {
-  const key = buildCacheKey(text, voiceId, speed);
-  const existing = audioUrlCache.get(key);
+  speed: SpeechSpeed,
+  mode: SpeechMode
+): string {
+  return `${voiceId}:${speed}:${mode}:${text.trim().toLowerCase()}`;
+}
+
+function cacheAudioBytes(key: string, data: ArrayBuffer): void {
+  if (audioBufferDataCache.size >= MAX_CLIENT_CACHE) {
+    const oldestKey = audioBufferDataCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      audioBufferDataCache.delete(oldestKey);
+    }
+  }
+  audioBufferDataCache.set(key, data);
+}
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioContext) {
+    sharedAudioContext = new AudioCtx();
+  }
+  return sharedAudioContext;
+}
+
+// Call synchronously inside click/tap handlers so automatic question reads
+// and automatic answer feedback play reliably after async TTS fetches.
+export function unlockAudioPlayback(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
+}
+
+async function fetchVoiceoverBytes(
+  text: string,
+  voiceId: VoiceId,
+  speed: SpeechSpeed,
+  mode: SpeechMode
+): Promise<ArrayBuffer> {
+  const key = buildCacheKey(text, voiceId, speed, mode);
+  const existing = audioBufferDataCache.get(key);
   if (existing) {
-    // Refresh basic LRU ordering
-    audioUrlCache.delete(key);
-    audioUrlCache.set(key, existing);
+    audioBufferDataCache.delete(key);
+    audioBufferDataCache.set(key, existing);
     return existing;
   }
 
@@ -58,7 +86,7 @@ async function fetchVoiceoverUrl(
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ text, voiceId, speed }),
+      body: JSON.stringify({ text, voiceId, speed, mode }),
     });
 
     if (!response.ok) {
@@ -74,14 +102,13 @@ async function fetchVoiceoverUrl(
       throw new Error(errorMessage);
     }
 
-    const blob = await response.blob();
-    if (!blob.size) {
+    const bytes = await response.arrayBuffer();
+    if (!bytes.byteLength) {
       throw new Error('Empty audio received from voiceover service.');
     }
 
-    const url = URL.createObjectURL(blob);
-    cacheBlobUrl(key, url);
-    return url;
+    cacheAudioBytes(key, bytes);
+    return bytes;
   })().finally(() => {
     inFlightFetches.delete(key);
   });
@@ -93,32 +120,44 @@ async function fetchVoiceoverUrl(
 export function isVoiceoverCached(
   text: string,
   voiceId: VoiceId,
-  speed: SpeechSpeed
+  speed: SpeechSpeed,
+  mode: SpeechMode = 'word'
 ): boolean {
-  return audioUrlCache.has(buildCacheKey(text, voiceId, speed));
+  return audioBufferDataCache.has(buildCacheKey(text, voiceId, speed, mode));
 }
 
 export function prefetchVoiceover(
   text: string,
   voiceId: VoiceId,
-  speed: SpeechSpeed
+  speed: SpeechSpeed,
+  mode: SpeechMode = 'word'
 ): void {
   if (!text.trim()) return;
-  void fetchVoiceoverUrl(text, voiceId, speed).catch(() => {
-    // Prefetch errors surface cleanly when user actually taps to play
+  void fetchVoiceoverBytes(text, voiceId, speed, mode).catch(() => {
+    // Prefetch errors surface cleanly when actually played
   });
 }
 
 export function stopSpeech(): void {
   activeToken += 1;
-  if (activeAudio) {
+  if (activeSource) {
     try {
-      activeAudio.pause();
-      activeAudio.currentTime = 0;
+      activeSource.onended = null;
+      activeSource.stop();
+      activeSource.disconnect();
+    } catch {
+      // Ignore already-stopped source nodes
+    }
+    activeSource = null;
+  }
+  if (activeHtmlAudio) {
+    try {
+      activeHtmlAudio.pause();
+      activeHtmlAudio.currentTime = 0;
     } catch {
       // Ignore pause errors
     }
-    activeAudio = null;
+    activeHtmlAudio = null;
   }
 }
 
@@ -128,20 +167,56 @@ export function speakEnglish(
   speed: SpeechSpeed = 'normal',
   callbacks: SpeakCallbacks = {}
 ): void {
+  const mode: SpeechMode = callbacks.mode ?? 'word';
   stopSpeech();
   const token = ++activeToken;
-  const cached = isVoiceoverCached(text, voiceId, speed);
+  const cached = isVoiceoverCached(text, voiceId, speed, mode);
 
   if (!cached) {
     callbacks.onLoading?.();
   }
 
-  void fetchVoiceoverUrl(text, voiceId, speed)
-    .then((url) => {
+  void fetchVoiceoverBytes(text, voiceId, speed, mode)
+    .then(async (bytes) => {
       if (token !== activeToken) return;
 
+      const ctx = getAudioContext();
+      if (ctx) {
+        try {
+          if (ctx.state === 'suspended') {
+            await ctx.resume();
+          }
+          // slice(0) avoids detaching the cached ArrayBuffer during decodeAudioData
+          const decoded = await ctx.decodeAudioData(bytes.slice(0));
+          if (token !== activeToken) return;
+
+          const source = ctx.createBufferSource();
+          source.buffer = decoded;
+          source.connect(ctx.destination);
+          activeSource = source;
+
+          source.onended = () => {
+            if (token === activeToken) {
+              activeSource = null;
+              callbacks.onEnd?.();
+            }
+          };
+
+          callbacks.onStart?.();
+          source.start(0);
+          return;
+        } catch {
+          // Fall through to HTMLAudioElement playback
+        }
+      }
+
+      if (token !== activeToken) return;
+      const blob = new Blob([bytes.slice(0)], { type: 'audio/wav' });
+      const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
-      activeAudio = audio;
+      activeHtmlAudio = audio;
+
+      const cleanupUrl = () => URL.revokeObjectURL(url);
 
       audio.onplay = () => {
         if (token === activeToken) {
@@ -150,25 +225,45 @@ export function speakEnglish(
       };
 
       audio.onended = () => {
+        cleanupUrl();
         if (token === activeToken) {
-          activeAudio = null;
+          activeHtmlAudio = null;
           callbacks.onEnd?.();
         }
       };
 
       audio.onerror = () => {
+        cleanupUrl();
         if (token === activeToken) {
-          activeAudio = null;
+          activeHtmlAudio = null;
           callbacks.onError?.('Could not play the generated audio clip.');
         }
       };
 
-      callbacks.onStart?.();
-      return audio.play();
+      try {
+        await audio.play();
+        if (token === activeToken) {
+          callbacks.onStart?.();
+        }
+      } catch (playError) {
+        cleanupUrl();
+        if (token !== activeToken) return;
+        activeHtmlAudio = null;
+        const isAutoplayBlocked =
+          callbacks.silentAutoplay &&
+          playError instanceof DOMException &&
+          playError.name === 'NotAllowedError';
+        if (isAutoplayBlocked) {
+          callbacks.onEnd?.();
+          return;
+        }
+        callbacks.onError?.('Tap the speaker button to hear the audio.');
+      }
     })
     .catch((error: unknown) => {
       if (token !== activeToken) return;
-      activeAudio = null;
+      activeSource = null;
+      activeHtmlAudio = null;
       const message =
         error instanceof Error
           ? error.message
@@ -177,25 +272,12 @@ export function speakEnglish(
     });
 }
 
-function getAudioContext(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
-  if (!AudioCtx) return null;
-  if (!sharedAudioContext) {
-    sharedAudioContext = new AudioCtx();
-  }
-  if (sharedAudioContext.state === 'suspended') {
-    sharedAudioContext.resume().catch(() => {});
-  }
-  return sharedAudioContext;
-}
-
 export function playFeedbackTone(kind: 'correct' | 'incorrect'): void {
   const ctx = getAudioContext();
   if (!ctx) return;
+  if (ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
 
   const now = ctx.currentTime;
   const notes =
