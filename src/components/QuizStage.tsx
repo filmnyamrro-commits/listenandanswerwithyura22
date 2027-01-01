@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -23,9 +23,11 @@ import {
   type VoiceId,
 } from '../data/voices';
 import {
+  initSpeechVoices,
+  isSpeechSupported,
   playFeedbackTone,
-  prefetchVoiceover,
   speakEnglish,
+  speakIndonesianQuestion,
   stopSpeech,
   unlockAudioPlayback,
   type SpeechSpeed,
@@ -102,7 +104,6 @@ function buildFeedbackDetails(params: {
   playerName: string;
   question: QuizQuestion;
   selectedWord: string;
-  selectedLetter: 'A' | 'B' | 'C' | 'D';
   heardCount: number;
   isCorrect: boolean;
   encouragement: string;
@@ -122,7 +123,7 @@ function buildFeedbackDetails(params: {
       heardCount === 4
         ? 'Great habit: you listened to all 4 speaker buttons before choosing.'
         : 'Well done! For an extra challenge, try listening to all 4 speakers every time.';
-    const spokenText = `Correct! ${encouragement.replace(/!$/, '')}${nameSuffix}. ${question.indonesian} in English is ${question.correctEnglish}.`;
+    const spokenText = `Correct! ${encouragement.replace(/!$/, '')}${nameSuffix}. The English word is ${question.correctEnglish}.`;
     return { spokenText, coachingNote };
   }
 
@@ -133,7 +134,7 @@ function buildFeedbackDetails(params: {
     coachingNote = `${question.correctEnglish} is a longer word. Switching to Slow Speed helps you catch every sound.`;
   }
 
-  const spokenText = `Not quite${nameSuffix}. You picked ${selectedWord}, but ${question.indonesian} in English is ${question.correctEnglish}. Keep listening!`;
+  const spokenText = `Not quite${nameSuffix}. You picked ${selectedWord}. The correct English word is ${question.correctEnglish}. Keep listening!`;
   return { spokenText, coachingNote };
 }
 
@@ -150,25 +151,45 @@ export function QuizStage({
 }: QuizStageProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedLetter, setSelectedLetter] = useState<'A' | 'B' | 'C' | 'D' | null>(null);
-  const [heardLetters, setHeardLetters] = useState<ReadonlyArray<'A' | 'B' | 'C' | 'D'>>([]);
+  const [heardByIndex, setHeardByIndex] = useState<
+    Partial<Record<number, ReadonlyArray<'A' | 'B' | 'C' | 'D'>>>
+  >({});
+  const [recordsByIndex, setRecordsByIndex] = useState<
+    Partial<Record<number, AnsweredRecord>>
+  >({});
   const [activeAudioSlot, setActiveAudioSlot] = useState<
     'A' | 'B' | 'C' | 'D' | 'question' | 'feedback' | 'reveal' | null
   >(null);
   const [activeAudioStatus, setActiveAudioStatus] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [audioError, setAudioError] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState(false);
-  const [records, setRecords] = useState<AnsweredRecord[]>([]);
-  const [score, setScore] = useState(0);
 
   const revealTimerRef = useRef<number | null>(null);
+  const speechSupported = isSpeechSupported();
+
   const question = questions[currentIndex];
-  const nextQuestion = questions[currentIndex + 1];
   const totalQuestions = questions.length;
+  const isFirstQuestion = currentIndex === 0;
   const isLastQuestion = currentIndex === totalQuestions - 1;
-  const progressPercent = ((currentIndex + (submitted ? 1 : 0)) / totalQuestions) * 100;
-  const questionText = question ? `What is ${question.indonesian} in English?` : '';
+
+  const currentRecord = recordsByIndex[currentIndex];
+  const submitted = Boolean(currentRecord);
+  const heardLetters = heardByIndex[currentIndex] ?? [];
+  const activeSelectedLetter = submitted
+    ? currentRecord?.selectedLetter ?? null
+    : selectedLetter;
+
+  const answeredCount = useMemo(
+    () => Object.keys(recordsByIndex).length,
+    [recordsByIndex]
+  );
+  const score = useMemo(
+    () => Object.values(recordsByIndex).filter((r) => r?.isCorrect).length,
+    [recordsByIndex]
+  );
+  const progressPercent = (answeredCount / totalQuestions) * 100;
 
   useEffect(() => {
+    initSpeechVoices();
     return () => {
       stopSpeech();
       if (revealTimerRef.current !== null) {
@@ -185,16 +206,11 @@ export function QuizStage({
   };
 
   const playQuestionAudio = useCallback(
-    (text: string, silentAutoplay: boolean) => {
+    (indonesianWord: string, silentAutoplay: boolean) => {
       clearRevealTimer();
       setAudioError(null);
-      speakEnglish(text, voiceId, speed, {
-        mode: 'question',
+      speakIndonesianQuestion(indonesianWord, voiceId, speed, {
         silentAutoplay,
-        onLoading: () => {
-          setActiveAudioSlot('question');
-          setActiveAudioStatus('loading');
-        },
         onStart: () => {
           setActiveAudioSlot('question');
           setActiveAudioStatus('playing');
@@ -219,39 +235,15 @@ export function QuizStage({
     [voiceId, speed]
   );
 
-  // Automatically read every question on entry, then gently stagger prefetching
+  // Automatically read the Indonesian question when entering an unanswered question
+  const autoReadKeyRef = useRef<string>('');
   useEffect(() => {
-    if (!question) return;
-
-    const timers: number[] = [];
-
-    if (!submitted) {
-      playQuestionAudio(`What is ${question.indonesian} in English?`, true);
-
-      question.options.forEach((opt, idx) => {
-        const timer = window.setTimeout(() => {
-          prefetchVoiceover(opt.word, voiceId, speed, 'word');
-        }, 500 + idx * 450);
-        timers.push(timer);
-      });
-
-      if (nextQuestion) {
-        const nextTimer = window.setTimeout(() => {
-          prefetchVoiceover(
-            `What is ${nextQuestion.indonesian} in English?`,
-            voiceId,
-            speed,
-            'question'
-          );
-        }, 2600);
-        timers.push(nextTimer);
-      }
-    }
-
-    return () => {
-      timers.forEach((id) => window.clearTimeout(id));
-    };
-  }, [question, nextQuestion, voiceId, speed, submitted, playQuestionAudio]);
+    if (!question || submitted) return;
+    const key = `${question.id}-${currentIndex}-${voiceId}-${speed}`;
+    if (autoReadKeyRef.current === key) return;
+    autoReadKeyRef.current = key;
+    playQuestionAudio(question.indonesian, true);
+  }, [question, currentIndex, voiceId, speed, submitted, playQuestionAudio]);
 
   const playOptionAudio = useCallback(
     (option: QuizOption) => {
@@ -259,20 +251,19 @@ export function QuizStage({
       clearRevealTimer();
       setAudioError(null);
 
-      setHeardLetters((prev) =>
-        prev.includes(option.letter) ? prev : [...prev, option.letter]
-      );
+      setHeardByIndex((prev) => {
+        const current = prev[currentIndex] ?? [];
+        if (current.includes(option.letter)) return prev;
+        return { ...prev, [currentIndex]: [...current, option.letter] };
+      });
 
       if (!submitted) {
         setSelectedLetter(option.letter);
       }
 
+      // Reusable native browser speech synthesis (en-US) connected to all 320 options
       speakEnglish(option.word, voiceId, speed, {
         mode: 'word',
-        onLoading: () => {
-          setActiveAudioSlot(option.letter);
-          setActiveAudioStatus('loading');
-        },
         onStart: () => {
           setActiveAudioSlot(option.letter);
           setActiveAudioStatus('playing');
@@ -292,7 +283,7 @@ export function QuizStage({
         },
       });
     },
-    [voiceId, speed, submitted]
+    [currentIndex, voiceId, speed, submitted]
   );
 
   const playSpokenFeedback = useCallback(
@@ -300,10 +291,6 @@ export function QuizStage({
       setAudioError(null);
       speakEnglish(text, voiceId, speed, {
         mode: 'feedback',
-        onLoading: () => {
-          setActiveAudioSlot('feedback');
-          setActiveAudioStatus('loading');
-        },
         onStart: () => {
           setActiveAudioSlot('feedback');
           setActiveAudioStatus('playing');
@@ -332,10 +319,6 @@ export function QuizStage({
       setAudioError(null);
       speakEnglish(word, voiceId, speed, {
         mode: 'word',
-        onLoading: () => {
-          setActiveAudioSlot('reveal');
-          setActiveAudioStatus('loading');
-        },
         onStart: () => {
           setActiveAudioSlot('reveal');
           setActiveAudioStatus('playing');
@@ -367,20 +350,10 @@ export function QuizStage({
       playerName,
       question,
       selectedWord,
-      selectedLetter,
       heardCount: heardLetters.length,
       isCorrect,
       encouragement,
     });
-
-    setSubmitted(true);
-    setActiveAudioSlot(null);
-    setActiveAudioStatus('idle');
-    stopSpeech();
-
-    if (isCorrect) {
-      setScore((prev) => prev + 1);
-    }
 
     const newRecord: AnsweredRecord = {
       question,
@@ -389,14 +362,21 @@ export function QuizStage({
       heardCount: heardLetters.length,
       isCorrect,
     };
-    setRecords((prev) => [...prev, newRecord]);
+
+    setRecordsByIndex((prev) => ({
+      ...prev,
+      [currentIndex]: newRecord,
+    }));
+    setActiveAudioSlot(null);
+    setActiveAudioStatus('idle');
+    stopSpeech();
 
     playFeedbackTone(isCorrect ? 'correct' : 'incorrect');
 
     clearRevealTimer();
     revealTimerRef.current = window.setTimeout(() => {
       playSpokenFeedback(spokenText);
-    }, 320);
+    }, 280);
   }, [
     selectedLetter,
     submitted,
@@ -407,6 +387,20 @@ export function QuizStage({
     playSpokenFeedback,
   ]);
 
+  const handlePrevious = useCallback(() => {
+    if (isFirstQuestion) return;
+    unlockAudioPlayback();
+    clearRevealTimer();
+    stopSpeech();
+    setActiveAudioSlot(null);
+    setActiveAudioStatus('idle');
+    setAudioError(null);
+
+    const targetIndex = currentIndex - 1;
+    setCurrentIndex(targetIndex);
+    setSelectedLetter(recordsByIndex[targetIndex]?.selectedLetter ?? null);
+  }, [isFirstQuestion, currentIndex, recordsByIndex]);
+
   const handleNext = useCallback(() => {
     unlockAudioPlayback();
     clearRevealTimer();
@@ -416,15 +410,17 @@ export function QuizStage({
     setAudioError(null);
 
     if (isLastQuestion) {
-      onComplete(records);
+      const orderedRecords: AnsweredRecord[] = questions
+        .map((_, idx) => recordsByIndex[idx])
+        .filter((item): item is AnsweredRecord => Boolean(item));
+      onComplete(orderedRecords);
       return;
     }
 
-    setCurrentIndex((prev) => prev + 1);
-    setSelectedLetter(null);
-    setHeardLetters([]);
-    setSubmitted(false);
-  }, [isLastQuestion, onComplete, records]);
+    const targetIndex = currentIndex + 1;
+    setCurrentIndex(targetIndex);
+    setSelectedLetter(recordsByIndex[targetIndex]?.selectedLetter ?? null);
+  }, [isLastQuestion, questions, recordsByIndex, currentIndex, onComplete]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -450,7 +446,10 @@ export function QuizStage({
       } else if (key === 'Q') {
         event.preventDefault();
         unlockAudioPlayback();
-        playQuestionAudio(questionText, false);
+        playQuestionAudio(question.indonesian, false);
+      } else if (event.key === 'ArrowLeft' && !isFirstQuestion) {
+        event.preventDefault();
+        handlePrevious();
       } else if (event.key === 'Enter') {
         if (!submitted && selectedLetter) {
           event.preventDefault();
@@ -466,18 +465,18 @@ export function QuizStage({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     question,
-    questionText,
+    isFirstQuestion,
     playOptionAudio,
     playQuestionAudio,
     submitted,
     selectedLetter,
+    handlePrevious,
     handleSubmit,
     handleNext,
   ]);
 
   if (!question) return null;
 
-  const currentRecord = records[currentIndex];
   const isCorrectAnswer = submitted ? Boolean(currentRecord?.isCorrect) : false;
   const encouragement = pickEncouragement(isCorrectAnswer, currentIndex);
   const feedbackDetails =
@@ -486,7 +485,6 @@ export function QuizStage({
           playerName,
           question,
           selectedWord: currentRecord.selectedWord,
-          selectedLetter: currentRecord.selectedLetter,
           heardCount: currentRecord.heardCount,
           isCorrect: currentRecord.isCorrect,
           encouragement,
@@ -497,26 +495,37 @@ export function QuizStage({
     activeAudioSlot === 'question' && activeAudioStatus === 'loading';
   const isQuestionPlaying =
     activeAudioSlot === 'question' && activeAudioStatus === 'playing';
-  const isFeedbackLoading =
-    activeAudioSlot === 'feedback' && activeAudioStatus === 'loading';
   const isFeedbackPlaying =
     activeAudioSlot === 'feedback' && activeAudioStatus === 'playing';
 
   return (
     <main className="mx-auto w-full max-w-4xl px-5 pb-14 pt-6 sm:px-8 sm:pt-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() => {
-            clearRevealTimer();
-            stopSpeech();
-            onExit();
-          }}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-2 py-2 text-sm font-semibold text-slate-600 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-200/60 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>Categories</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              clearRevealTimer();
+              stopSpeech();
+              onExit();
+            }}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-2.5 py-2 text-sm font-semibold text-slate-600 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-200/60 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Categories</span>
+          </button>
+
+          {!isFirstQuestion && (
+            <button
+              type="button"
+              onClick={handlePrevious}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 whitespace-nowrap shrink-0 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Previous</span>
+            </button>
+          )}
+        </div>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600 tabular-nums">
           {playerName && (
@@ -536,7 +545,7 @@ export function QuizStage({
 
         <div className="flex items-center gap-2">
           <label className="sr-only" htmlFor="quiz-voice-select">
-            AI voiceover
+            Voiceover
           </label>
           <select
             id="quiz-voice-select"
@@ -582,7 +591,7 @@ export function QuizStage({
       <div
         className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-slate-200/80"
         role="progressbar"
-        aria-valuenow={currentIndex + (submitted ? 1 : 0)}
+        aria-valuenow={answeredCount}
         aria-valuemin={0}
         aria-valuemax={totalQuestions}
         aria-label="Quiz progress"
@@ -595,6 +604,19 @@ export function QuizStage({
           }}
         />
       </div>
+
+      {!speechSupported && (
+        <div
+          role="alert"
+          className="mx-auto mt-4 flex max-w-2xl items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-900"
+        >
+          <AlertCircle className="h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
+          <span>
+            This browser does not support built-in speech audio. Please open the quiz
+            in Chrome, Safari, or Edge on your phone or computer.
+          </span>
+        </div>
+      )}
 
       <section
         className="mx-auto mt-7 flex max-w-2xl flex-col items-center justify-center gap-5 sm:mt-9 sm:flex-row sm:gap-8"
@@ -621,7 +643,7 @@ export function QuizStage({
             type="button"
             onClick={() => {
               unlockAudioPlayback();
-              playQuestionAudio(questionText, false);
+              playQuestionAudio(question.indonesian, false);
             }}
             className={`mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-200 ${
               isQuestionPlaying || isQuestionLoading
@@ -637,11 +659,7 @@ export function QuizStage({
               <RotateCcw className="h-4 w-4 text-sky-700" aria-hidden="true" />
             )}
             <span>
-              {isQuestionLoading
-                ? 'Preparing question...'
-                : isQuestionPlaying
-                  ? 'Reading question...'
-                  : 'Replay Question'}
+              {isQuestionPlaying ? 'Reading question...' : 'Replay Question'}
             </span>
           </button>
         </div>
@@ -650,7 +668,7 @@ export function QuizStage({
       <p className="mt-5 text-center text-sm text-slate-500">
         {submitted
           ? 'Tap any speaker button to hear and compare the English words.'
-          : 'Tap each speaker button to listen. Choose the matching sound.'}
+          : 'Tap each speaker button to listen. Choose the matching English sound.'}
       </p>
 
       {audioError && (
@@ -670,28 +688,22 @@ export function QuizStage({
         {question.options.map((option, idx) => {
           const letter = OPTION_LETTERS[idx];
           const palette = LETTER_PALETTES[letter];
-          const isSelected = selectedLetter === option.letter;
-          const isLoading =
-            activeAudioSlot === option.letter && activeAudioStatus === 'loading';
+          const isSelected = activeSelectedLetter === option.letter;
           const isPlaying =
             activeAudioSlot === option.letter && activeAudioStatus === 'playing';
           const hasHeard = heardLetters.includes(option.letter);
 
           let cardClass =
             'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70';
-          let circleClass =
-            isPlaying || isLoading ? palette.circleActive : palette.circleIdle;
+          let circleClass = isPlaying ? palette.circleActive : palette.circleIdle;
           let statusLabel = hasHeard ? 'Heard' : 'Tap to listen';
           let statusIcon: 'check' | 'none' | 'correct' | 'wrong' = hasHeard ? 'check' : 'none';
 
           if (!submitted && isSelected) {
             cardClass = `${palette.selectedBorder} ${palette.selectedBg}`;
             circleClass = palette.circleActive;
-            statusLabel = isLoading ? 'Loading...' : isPlaying ? 'Playing...' : 'Selected';
-            statusIcon = isLoading || isPlaying ? 'none' : 'check';
-          } else if (!submitted && isLoading) {
-            circleClass = palette.circleActive;
-            statusLabel = 'Loading...';
+            statusLabel = isPlaying ? 'Playing...' : 'Selected';
+            statusIcon = isPlaying ? 'none' : 'check';
           } else if (!submitted && isPlaying) {
             circleClass = palette.circleActive;
             statusLabel = 'Playing...';
@@ -710,21 +722,16 @@ export function QuizStage({
               statusIcon = 'wrong';
             } else {
               cardClass = 'border-slate-200 bg-white/80 hover:bg-white';
-              circleClass =
-                isPlaying || isLoading
-                  ? palette.circleActive
-                  : 'bg-slate-100 text-slate-600 border-slate-200';
-              statusLabel = isLoading
-                ? 'Loading...'
-                : isPlaying
-                  ? 'Playing...'
-                  : 'Tap to hear';
+              circleClass = isPlaying
+                ? palette.circleActive
+                : 'bg-slate-100 text-slate-600 border-slate-200';
+              statusLabel = isPlaying ? 'Playing...' : 'Tap to hear';
               statusIcon = 'none';
             }
           }
 
           const accessibleLabel = submitted
-            ? `Option ${option.letter}: ${option.word}. Tap to hear pronunciation.`
+            ? `Option ${option.letter}: ${option.word}. Tap to hear English pronunciation.`
             : `Option ${option.letter}. Tap to listen and select.`;
 
           return (
@@ -777,9 +784,7 @@ export function QuizStage({
                 className={`my-2 flex h-16 w-16 items-center justify-center rounded-full border-2 transition-transform duration-150 group-hover:scale-105 sm:h-20 sm:w-20 ${circleClass}`}
                 aria-hidden="true"
               >
-                {isLoading ? (
-                  <Loader2 className="h-8 w-8 animate-spin sm:h-9 sm:w-9" />
-                ) : isPlaying ? (
+                {isPlaying ? (
                   <SoundWave className="h-7 gap-1 sm:h-8" barClassName={`w-1.5 ${palette.waveBar}`} />
                 ) : (
                   <Volume2 className="h-8 w-8 sm:h-10 sm:w-10" strokeWidth={2.2} />
@@ -793,7 +798,7 @@ export function QuizStage({
                   </span>
                 ) : (
                   <span className="block text-sm font-medium text-slate-500">
-                    {isLoading ? 'Preparing...' : isPlaying ? 'Listening...' : 'Speaker'}
+                    {isPlaying ? 'Listening...' : 'Speaker'}
                   </span>
                 )}
               </div>
@@ -895,19 +900,13 @@ export function QuizStage({
                     }}
                     className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 whitespace-nowrap transition-colors hover:border-sky-400 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
                   >
-                    {isFeedbackLoading ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-sky-700" aria-hidden="true" />
-                    ) : isFeedbackPlaying ? (
+                    {isFeedbackPlaying ? (
                       <SoundWave className="h-4 gap-0.5 text-sky-600" barClassName="w-1 bg-sky-600" />
                     ) : (
                       <Volume2 className="h-4 w-4 text-sky-700" aria-hidden="true" />
                     )}
                     <span>
-                      {isFeedbackLoading
-                        ? 'Loading...'
-                        : isFeedbackPlaying
-                          ? 'Speaking...'
-                          : 'Replay Feedback'}
+                      {isFeedbackPlaying ? 'Speaking...' : 'Replay Feedback'}
                     </span>
                   </button>
                 )}
@@ -917,9 +916,7 @@ export function QuizStage({
                   onClick={() => playCorrectRevealAudio(question.correctEnglish)}
                   className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 whitespace-nowrap transition-colors hover:border-sky-400 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
                 >
-                  {activeAudioSlot === 'reveal' && activeAudioStatus === 'loading' ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-sky-700" aria-hidden="true" />
-                  ) : activeAudioSlot === 'reveal' && activeAudioStatus === 'playing' ? (
+                  {activeAudioSlot === 'reveal' && activeAudioStatus === 'playing' ? (
                     <SoundWave className="h-4 gap-0.5 text-sky-600" barClassName="w-1 bg-sky-600" />
                   ) : (
                     <RotateCcw className="h-4 w-4 text-sky-700" aria-hidden="true" />

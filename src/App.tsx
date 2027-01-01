@@ -7,7 +7,7 @@ import {
   type QuizQuestion,
 } from './data/vocabulary';
 import type { VoiceId } from './data/voices';
-import { stopSpeech, unlockAudioPlayback, type SpeechSpeed } from './lib/speech';
+import { initSpeechVoices, stopSpeech, unlockAudioPlayback, type SpeechSpeed } from './lib/speech';
 import {
   loadStoredState,
   recordCategoryResult,
@@ -32,6 +32,7 @@ export default function App() {
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    initSpeechVoices();
     return () => stopSpeech();
   }, []);
 

@@ -12,32 +12,347 @@ export interface SpeakCallbacks {
   onError?: (message: string) => void;
 }
 
-const MAX_CLIENT_CACHE = 320;
-const audioBufferDataCache = new Map<string, ArrayBuffer>();
-const inFlightFetches = new Map<string, Promise<ArrayBuffer>>();
-
-let activeToken = 0;
-let activeSource: AudioBufferSourceNode | null = null;
-let activeHtmlAudio: HTMLAudioElement | null = null;
-let sharedAudioContext: AudioContext | null = null;
-
-function buildCacheKey(
-  text: string,
-  voiceId: VoiceId,
-  speed: SpeechSpeed,
-  mode: SpeechMode
-): string {
-  return `${voiceId}:${speed}:${mode}:${text.trim().toLowerCase()}`;
+interface VoiceTuning {
+  preferredGender: 'female' | 'male';
+  normalRate: number;
+  slowRate: number;
+  pitch: number;
 }
 
-function cacheAudioBytes(key: string, data: ArrayBuffer): void {
-  if (audioBufferDataCache.size >= MAX_CLIENT_CACHE) {
-    const oldestKey = audioBufferDataCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      audioBufferDataCache.delete(oldestKey);
+const VOICE_TUNING: Record<VoiceId, VoiceTuning> = {
+  female: { preferredGender: 'female', normalRate: 0.92, slowRate: 0.68, pitch: 1.05 },
+  male: { preferredGender: 'male', normalRate: 0.9, slowRate: 0.66, pitch: 0.88 },
+  boy: { preferredGender: 'male', normalRate: 0.95, slowRate: 0.72, pitch: 1.26 },
+  girl: { preferredGender: 'female', normalRate: 0.96, slowRate: 0.72, pitch: 1.3 },
+  elderly: { preferredGender: 'male', normalRate: 0.78, slowRate: 0.6, pitch: 0.82 },
+};
+
+const FEMALE_VOICE_HINTS = [
+  'samantha',
+  'karen',
+  'moira',
+  'tessa',
+  'victoria',
+  'allison',
+  'ava',
+  'susan',
+  'zira',
+  'aria',
+  'jenny',
+  'sonia',
+  'emma',
+  'joanna',
+  'salli',
+  'google us english',
+  'female',
+];
+
+const MALE_VOICE_HINTS = [
+  'alex',
+  'daniel',
+  'fred',
+  'aaron',
+  'arthur',
+  'david',
+  'mark',
+  'guy',
+  'christopher',
+  'matthew',
+  'google uk english male',
+  'male',
+];
+
+let activeToken = 0;
+// Keep a strong reference so mobile Chrome/Safari GC does not drop onend events.
+let activeUtterance: SpeechSynthesisUtterance | null = null;
+let fallbackEndTimer: number | null = null;
+let sharedAudioContext: AudioContext | null = null;
+let cachedVoices: SpeechSynthesisVoice[] = [];
+let voicesListenerAttached = false;
+
+function getSynth(): SpeechSynthesis | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return null;
+  }
+  return window.speechSynthesis;
+}
+
+function clearFallbackTimer(): void {
+  if (fallbackEndTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(fallbackEndTimer);
+    fallbackEndTimer = null;
+  }
+}
+
+export function isSpeechSupported(): boolean {
+  return getSynth() !== null;
+}
+
+function refreshVoices(): SpeechSynthesisVoice[] {
+  const synth = getSynth();
+  if (!synth) return [];
+  try {
+    const list = synth.getVoices();
+    if (list && list.length > 0) {
+      cachedVoices = list;
+    }
+  } catch {
+    // Some mobile browsers throw briefly while voices load
+  }
+  return cachedVoices;
+}
+
+export function initSpeechVoices(): void {
+  const synth = getSynth();
+  if (!synth) return;
+  refreshVoices();
+
+  if (!voicesListenerAttached) {
+    voicesListenerAttached = true;
+    const onVoicesChanged = () => {
+      refreshVoices();
+    };
+    if (typeof synth.addEventListener === 'function') {
+      synth.addEventListener('voiceschanged', onVoicesChanged);
+    } else {
+      synth.onvoiceschanged = onVoicesChanged;
     }
   }
-  audioBufferDataCache.set(key, data);
+}
+
+function pickVoiceForLang(
+  lang: 'en-US' | 'id-ID',
+  preferredGender: 'female' | 'male'
+): SpeechSynthesisVoice | null {
+  const voices = refreshVoices();
+  if (!voices.length) return null;
+
+  const targetLower = lang.toLowerCase();
+  const baseLang = targetLower.split('-')[0];
+
+  const exactMatches = voices.filter((v) => v.lang.toLowerCase() === targetLower);
+  const prefixMatches = voices.filter((v) =>
+    v.lang.toLowerCase().startsWith(`${baseLang}-`) || v.lang.toLowerCase() === baseLang
+  );
+  const pool = exactMatches.length > 0 ? exactMatches : prefixMatches;
+
+  if (!pool.length) return null;
+
+  if (lang === 'en-US') {
+    const hints =
+      preferredGender === 'female' ? FEMALE_VOICE_HINTS : MALE_VOICE_HINTS;
+    for (const hint of hints) {
+      const match = pool.find((voice) => voice.name.toLowerCase().includes(hint));
+      if (match) return match;
+    }
+    const natural = pool.find((voice) =>
+      /natural|neural|enhanced|premium|siri/i.test(voice.name)
+    );
+    if (natural) return natural;
+  }
+
+  return pool[0];
+}
+
+export function unlockAudioPlayback(): void {
+  initSpeechVoices();
+  const ctx = getAudioContext();
+  if (ctx && ctx.state === 'suspended') {
+    ctx.resume().catch(() => {});
+  }
+  const synth = getSynth();
+  if (synth && synth.paused) {
+    try {
+      synth.resume();
+    } catch {
+      // Ignore mobile resume edge cases
+    }
+  }
+}
+
+export function stopSpeech(): void {
+  activeToken += 1;
+  clearFallbackTimer();
+  activeUtterance = null;
+
+  const synth = getSynth();
+  if (!synth) return;
+  try {
+    if (synth.speaking || synth.pending) {
+      synth.cancel();
+    }
+  } catch {
+    // Ignore browser speech cancel edge cases
+  }
+}
+
+export interface SpeakTextOptions extends SpeakCallbacks {
+  lang?: 'en-US' | 'id-ID';
+  voiceId?: VoiceId;
+  speed?: SpeechSpeed;
+}
+
+/**
+ * Single reusable native browser speech synthesis function used across
+ * all 80 questions, all 320 answer buttons, previews, feedback, and reviews.
+ */
+export function speakText(text: string, options: SpeakTextOptions = {}): void {
+  const cleanText = text.trim();
+  if (!cleanText) {
+    options.onEnd?.();
+    return;
+  }
+
+  const synth = getSynth();
+  if (!synth) {
+    if (!options.silentAutoplay) {
+      options.onError?.(
+        'Speech audio is not supported in this browser. Please try Chrome, Safari, or Edge.'
+      );
+    } else {
+      options.onEnd?.();
+    }
+    return;
+  }
+
+  const lang: 'en-US' | 'id-ID' = options.lang ?? 'en-US';
+  const voiceId: VoiceId = options.voiceId ?? 'female';
+  const speed: SpeechSpeed = options.speed ?? 'normal';
+  const tuning = VOICE_TUNING[voiceId] ?? VOICE_TUNING.female;
+
+  // Cancel any previous speech cleanly to prevent overlapping sounds
+  activeToken += 1;
+  clearFallbackTimer();
+  activeUtterance = null;
+  const token = activeToken;
+
+  try {
+    if (synth.speaking || synth.pending) {
+      synth.cancel();
+    }
+    if (synth.paused) {
+      synth.resume();
+    }
+  } catch {
+    // Continue safely
+  }
+
+  const utterance = new SpeechSynthesisUtterance(cleanText);
+  utterance.lang = lang;
+
+  const selectedVoice = pickVoiceForLang(lang, tuning.preferredGender);
+  if (selectedVoice) {
+    utterance.voice = selectedVoice;
+  }
+
+  utterance.rate = speed === 'slow' ? tuning.slowRate : tuning.normalRate;
+  utterance.pitch = lang === 'id-ID' ? 1.0 : tuning.pitch;
+  utterance.volume = 1;
+
+  activeUtterance = utterance;
+
+  const finishSafely = () => {
+    clearFallbackTimer();
+    if (token === activeToken) {
+      activeUtterance = null;
+      options.onEnd?.();
+    }
+  };
+
+  utterance.onstart = () => {
+    if (token === activeToken) {
+      options.onStart?.();
+    }
+  };
+
+  utterance.onend = () => {
+    finishSafely();
+  };
+
+  utterance.onerror = (event) => {
+    clearFallbackTimer();
+    if (token !== activeToken) return;
+    activeUtterance = null;
+    const errCode = (event as SpeechSynthesisErrorEvent | undefined)?.error;
+    // 'canceled' and 'interrupted' happen normally when tapping another speaker
+    if (errCode === 'canceled' || errCode === 'interrupted') {
+      options.onEnd?.();
+      return;
+    }
+    if (options.silentAutoplay && errCode === 'not-allowed') {
+      options.onEnd?.();
+      return;
+    }
+    options.onError?.(
+      'Unable to play audio on this device. Check that your device volume is turned up.'
+    );
+  };
+
+  // Call synchronously inside the user gesture stack for mobile Safari/Chrome
+  try {
+    options.onStart?.();
+    synth.speak(utterance);
+
+    // Ensure button never gets stuck in "Playing..." if a mobile browser drops onend
+    const estimatedMs = Math.min(10000, Math.max(1800, cleanText.length * 140));
+    fallbackEndTimer = window.setTimeout(() => {
+      if (token === activeToken && !synth.speaking) {
+        finishSafely();
+      }
+    }, estimatedMs);
+  } catch {
+    activeUtterance = null;
+    clearFallbackTimer();
+    if (!options.silentAutoplay) {
+      options.onError?.('Tap the speaker button again to hear the pronunciation.');
+    } else {
+      options.onEnd?.();
+    }
+  }
+}
+
+/**
+ * Pronounces any English vocabulary word or English sentence using en-US speech.
+ */
+export function speakEnglish(
+  text: string,
+  voiceId: VoiceId,
+  speed: SpeechSpeed = 'normal',
+  callbacks: SpeakCallbacks = {}
+): void {
+  speakText(text, {
+    ...callbacks,
+    lang: 'en-US',
+    voiceId,
+    speed,
+  });
+}
+
+/**
+ * Pronounces an Indonesian vocabulary question using id-ID speech.
+ */
+export function speakIndonesianQuestion(
+  indonesianWord: string,
+  voiceId: VoiceId,
+  speed: SpeechSpeed = 'normal',
+  callbacks: SpeakCallbacks = {}
+): void {
+  speakText(indonesianWord, {
+    ...callbacks,
+    lang: 'id-ID',
+    voiceId,
+    speed,
+  });
+}
+
+// No-op kept for API cleanliness (native browser speech requires zero prefetching).
+export function prefetchVoiceover(
+  _text: string,
+  _voiceId: VoiceId,
+  _speed: SpeechSpeed,
+  _mode: SpeechMode = 'word'
+): void {
+  initSpeechVoices();
 }
 
 function getAudioContext(): AudioContext | null {
@@ -51,225 +366,6 @@ function getAudioContext(): AudioContext | null {
     sharedAudioContext = new AudioCtx();
   }
   return sharedAudioContext;
-}
-
-// Call synchronously inside click/tap handlers so automatic question reads
-// and automatic answer feedback play reliably after async TTS fetches.
-export function unlockAudioPlayback(): void {
-  const ctx = getAudioContext();
-  if (!ctx) return;
-  if (ctx.state === 'suspended') {
-    ctx.resume().catch(() => {});
-  }
-}
-
-async function fetchVoiceoverBytes(
-  text: string,
-  voiceId: VoiceId,
-  speed: SpeechSpeed,
-  mode: SpeechMode
-): Promise<ArrayBuffer> {
-  const key = buildCacheKey(text, voiceId, speed, mode);
-  const existing = audioBufferDataCache.get(key);
-  if (existing) {
-    audioBufferDataCache.delete(key);
-    audioBufferDataCache.set(key, existing);
-    return existing;
-  }
-
-  const pending = inFlightFetches.get(key);
-  if (pending) return pending;
-
-  const request = (async () => {
-    const response = await fetch('/api/tts', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ text, voiceId, speed, mode }),
-    });
-
-    if (!response.ok) {
-      let errorMessage = 'Unable to play AI voiceover right now.';
-      try {
-        const data = (await response.json()) as { error?: string };
-        if (data?.error) {
-          errorMessage = data.error;
-        }
-      } catch {
-        // Keep generic message
-      }
-      throw new Error(errorMessage);
-    }
-
-    const bytes = await response.arrayBuffer();
-    if (!bytes.byteLength) {
-      throw new Error('Empty audio received from voiceover service.');
-    }
-
-    cacheAudioBytes(key, bytes);
-    return bytes;
-  })().finally(() => {
-    inFlightFetches.delete(key);
-  });
-
-  inFlightFetches.set(key, request);
-  return request;
-}
-
-export function isVoiceoverCached(
-  text: string,
-  voiceId: VoiceId,
-  speed: SpeechSpeed,
-  mode: SpeechMode = 'word'
-): boolean {
-  return audioBufferDataCache.has(buildCacheKey(text, voiceId, speed, mode));
-}
-
-export function prefetchVoiceover(
-  text: string,
-  voiceId: VoiceId,
-  speed: SpeechSpeed,
-  mode: SpeechMode = 'word'
-): void {
-  if (!text.trim()) return;
-  void fetchVoiceoverBytes(text, voiceId, speed, mode).catch(() => {
-    // Prefetch errors surface cleanly when actually played
-  });
-}
-
-export function stopSpeech(): void {
-  activeToken += 1;
-  if (activeSource) {
-    try {
-      activeSource.onended = null;
-      activeSource.stop();
-      activeSource.disconnect();
-    } catch {
-      // Ignore already-stopped source nodes
-    }
-    activeSource = null;
-  }
-  if (activeHtmlAudio) {
-    try {
-      activeHtmlAudio.pause();
-      activeHtmlAudio.currentTime = 0;
-    } catch {
-      // Ignore pause errors
-    }
-    activeHtmlAudio = null;
-  }
-}
-
-export function speakEnglish(
-  text: string,
-  voiceId: VoiceId,
-  speed: SpeechSpeed = 'normal',
-  callbacks: SpeakCallbacks = {}
-): void {
-  const mode: SpeechMode = callbacks.mode ?? 'word';
-  stopSpeech();
-  const token = ++activeToken;
-  const cached = isVoiceoverCached(text, voiceId, speed, mode);
-
-  if (!cached) {
-    callbacks.onLoading?.();
-  }
-
-  void fetchVoiceoverBytes(text, voiceId, speed, mode)
-    .then(async (bytes) => {
-      if (token !== activeToken) return;
-
-      const ctx = getAudioContext();
-      if (ctx) {
-        try {
-          if (ctx.state === 'suspended') {
-            await ctx.resume();
-          }
-          // slice(0) avoids detaching the cached ArrayBuffer during decodeAudioData
-          const decoded = await ctx.decodeAudioData(bytes.slice(0));
-          if (token !== activeToken) return;
-
-          const source = ctx.createBufferSource();
-          source.buffer = decoded;
-          source.connect(ctx.destination);
-          activeSource = source;
-
-          source.onended = () => {
-            if (token === activeToken) {
-              activeSource = null;
-              callbacks.onEnd?.();
-            }
-          };
-
-          callbacks.onStart?.();
-          source.start(0);
-          return;
-        } catch {
-          // Fall through to HTMLAudioElement playback
-        }
-      }
-
-      if (token !== activeToken) return;
-      const blob = new Blob([bytes.slice(0)], { type: 'audio/wav' });
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      activeHtmlAudio = audio;
-
-      const cleanupUrl = () => URL.revokeObjectURL(url);
-
-      audio.onplay = () => {
-        if (token === activeToken) {
-          callbacks.onStart?.();
-        }
-      };
-
-      audio.onended = () => {
-        cleanupUrl();
-        if (token === activeToken) {
-          activeHtmlAudio = null;
-          callbacks.onEnd?.();
-        }
-      };
-
-      audio.onerror = () => {
-        cleanupUrl();
-        if (token === activeToken) {
-          activeHtmlAudio = null;
-          callbacks.onError?.('Could not play the generated audio clip.');
-        }
-      };
-
-      try {
-        await audio.play();
-        if (token === activeToken) {
-          callbacks.onStart?.();
-        }
-      } catch (playError) {
-        cleanupUrl();
-        if (token !== activeToken) return;
-        activeHtmlAudio = null;
-        const isAutoplayBlocked =
-          callbacks.silentAutoplay &&
-          playError instanceof DOMException &&
-          playError.name === 'NotAllowedError';
-        if (isAutoplayBlocked) {
-          callbacks.onEnd?.();
-          return;
-        }
-        callbacks.onError?.('Tap the speaker button to hear the audio.');
-      }
-    })
-    .catch((error: unknown) => {
-      if (token !== activeToken) return;
-      activeSource = null;
-      activeHtmlAudio = null;
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Unable to play AI voiceover right now.';
-      callbacks.onError?.(message);
-    });
 }
 
 export function playFeedbackTone(kind: 'correct' | 'incorrect'): void {

@@ -218,7 +218,7 @@ export function CategoryHome({
             id="voiceover-heading"
             className="font-display text-lg font-semibold text-slate-900"
           >
-            AI voiceover
+            Voiceover
           </h2>
           <p className="text-sm text-slate-500">
             5 voices · Tap any choice to preview

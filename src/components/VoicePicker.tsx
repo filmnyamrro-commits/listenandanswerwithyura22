@@ -50,7 +50,7 @@ export function VoicePicker({
   onSelectVoice,
 }: VoicePickerProps) {
   return (
-    <div role="radiogroup" aria-label="Choose AI voiceover">
+    <div role="radiogroup" aria-label="Choose voiceover">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {VOICE_OPTIONS.map((voice) => {
           const isSelected = selectedVoiceId === voice.id;
