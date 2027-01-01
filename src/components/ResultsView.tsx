@@ -107,15 +107,15 @@ export function ResultsView({
   };
 
   return (
-    <main className="mx-auto w-full max-w-4xl px-5 pb-16 pt-10 sm:px-8 sm:pt-12">
-      <section className="rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-[0_4px_0_rgba(15,23,42,0.04)] sm:p-10">
+    <main className="mx-auto w-full max-w-4xl px-4 pb-12 pt-6 sm:px-8 sm:pb-16 sm:pt-12">
+      <section className="rounded-3xl border border-slate-200 bg-white p-5 text-center shadow-[0_4px_0_rgba(15,23,42,0.04)] sm:p-10">
         <p className="text-sm font-semibold text-sky-700">
           {category.name} report · {voice.label} voice
         </p>
-        <h1 className="font-display mt-2 text-3xl font-bold tracking-tight text-slate-900 sm:text-5xl [text-wrap:balance]">
+        <h1 className="font-display mt-2 text-2xl font-bold tracking-tight text-slate-900 sm:text-5xl [text-wrap:balance]">
           {displayName}, {analysis.grade.remark}
         </h1>
-        <p className="mx-auto mt-3 max-w-xl text-base text-slate-600">
+        <p className="mx-auto mt-2.5 max-w-xl text-sm text-slate-600 sm:mt-3 sm:text-base">
           {analysis.grade.encouragement}
         </p>
 

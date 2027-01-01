@@ -51,14 +51,15 @@ export function VoicePicker({
 }: VoicePickerProps) {
   return (
     <div role="radiogroup" aria-label="Choose voiceover">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {VOICE_OPTIONS.map((voice) => {
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
+        {VOICE_OPTIONS.map((voice, index) => {
           const isSelected = selectedVoiceId === voice.id;
           const isLoading =
             activeVoiceState.id === voice.id && activeVoiceState.status === 'loading';
           const isPlaying =
             activeVoiceState.id === voice.id && activeVoiceState.status === 'playing';
           const accent = VOICE_ACCENTS[voice.id];
+          const isLastOddItem = index === VOICE_OPTIONS.length - 1;
 
           return (
             <button
@@ -67,7 +68,9 @@ export function VoicePicker({
               role="radio"
               aria-checked={isSelected}
               onClick={() => onSelectVoice(voice.id, true)}
-              className={`group flex min-h-[86px] flex-col items-start justify-between rounded-2xl border-2 px-4 py-3.5 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300 active:translate-y-px ${
+              className={`group flex min-h-[76px] flex-col items-start justify-between rounded-2xl border-2 px-3.5 py-3 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300 active:translate-y-px sm:min-h-[86px] sm:px-4 sm:py-3.5 ${
+                isLastOddItem ? 'col-span-2 sm:col-span-1' : ''
+              } ${
                 isSelected
                   ? `${accent.activeBorder} ${accent.activeBg}`
                   : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'

@@ -1,0 +1,10 @@
+{
+  "name": "HearWord — Audio English Quiz",
+  "short_name": "HearWord",
+  "description": "An audio-based English vocabulary listening quiz for children aged 4 to 8.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F4F7FB",
+  "theme_color": "#0284C7"
+}

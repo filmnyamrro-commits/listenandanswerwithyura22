@@ -108,12 +108,12 @@ export function CategoryHome({
   const trimmedName = playerName.trim();
 
   return (
-    <main className="mx-auto w-full max-w-5xl px-5 pb-16 pt-10 sm:px-8 sm:pt-12">
+    <main className="mx-auto w-full max-w-5xl px-4 pb-12 pt-6 sm:px-8 sm:pb-16 sm:pt-12">
       <section className="mx-auto max-w-2xl text-center">
-        <h1 className="font-display text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl [text-wrap:balance]">
+        <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 sm:text-5xl [text-wrap:balance]">
           Listen closely and find the right English word
         </h1>
-        <p className="mx-auto mt-4 max-w-xl text-base leading-relaxed text-slate-600 sm:text-lg">
+        <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-slate-600 sm:mt-4 sm:text-lg">
           Enter your name, pick a voice, and tap the four speaker buttons to hear
           English choices for each Indonesian word.
         </p>

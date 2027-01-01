@@ -499,35 +499,81 @@ export function QuizStage({
     activeAudioSlot === 'feedback' && activeAudioStatus === 'playing';
 
   return (
-    <main className="mx-auto w-full max-w-4xl px-5 pb-14 pt-6 sm:px-8 sm:pt-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              clearRevealTimer();
-              stopSpeech();
-              onExit();
-            }}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-2.5 py-2 text-sm font-semibold text-slate-600 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-200/60 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Categories</span>
-          </button>
-
-          {!isFirstQuestion && (
+    <main className="mx-auto w-full max-w-4xl px-4 pb-10 pt-3 sm:px-8 sm:pb-14 sm:pt-6">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={handlePrevious}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 whitespace-nowrap shrink-0 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              onClick={() => {
+                clearRevealTimer();
+                stopSpeech();
+                onExit();
+              }}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2 py-2 text-sm font-semibold text-slate-600 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-200/60 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
             >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Previous</span>
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Categories</span>
             </button>
-          )}
+
+            {!isFirstQuestion && (
+              <button
+                type="button"
+                onClick={handlePrevious}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-sm font-medium text-slate-700 whitespace-nowrap shrink-0 transition-colors hover:border-sky-300 hover:bg-sky-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Prev</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:hidden">
+            <label className="sr-only" htmlFor="quiz-voice-select-mobile">
+              Voiceover
+            </label>
+            <select
+              id="quiz-voice-select-mobile"
+              value={voiceId}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (isValidVoiceId(next)) {
+                  unlockAudioPlayback();
+                  stopSpeech();
+                  setActiveAudioSlot(null);
+                  setActiveAudioStatus('idle');
+                  setAudioError(null);
+                  onChangeVoice(next);
+                }
+              }}
+              className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+            >
+              {VOICE_OPTIONS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => {
+                unlockAudioPlayback();
+                stopSpeech();
+                setActiveAudioSlot(null);
+                setActiveAudioStatus('idle');
+                onChangeSpeed(speed === 'normal' ? 'slow' : 'normal');
+              }}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 transition-colors hover:border-sky-300 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              aria-label={`Switch speech speed. Currently ${speed}`}
+            >
+              <Volume2 className="h-3.5 w-3.5 text-sky-600" aria-hidden="true" />
+              <span>{speed === 'slow' ? 'Slow' : 'Normal'}</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600 tabular-nums">
+        <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-xs text-slate-600 tabular-nums sm:text-sm">
           {playerName && (
             <>
               <span className="font-semibold text-slate-900">{playerName}</span>
@@ -543,7 +589,7 @@ export function QuizStage({
           <span>Score {score}</span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="hidden items-center gap-2 sm:flex">
           <label className="sr-only" htmlFor="quiz-voice-select">
             Voiceover
           </label>
@@ -589,7 +635,7 @@ export function QuizStage({
       </div>
 
       <div
-        className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-slate-200/80"
+        className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-200/80 sm:mt-4 sm:h-2.5"
         role="progressbar"
         aria-valuenow={answeredCount}
         aria-valuemin={0}
@@ -608,7 +654,7 @@ export function QuizStage({
       {!speechSupported && (
         <div
           role="alert"
-          className="mx-auto mt-4 flex max-w-2xl items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-900"
+          className="mx-auto mt-3 flex max-w-2xl items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-900"
         >
           <AlertCircle className="h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
           <span>
@@ -619,7 +665,7 @@ export function QuizStage({
       )}
 
       <section
-        className="mx-auto mt-7 flex max-w-2xl flex-col items-center justify-center gap-5 sm:mt-9 sm:flex-row sm:gap-8"
+        className="mx-auto mt-5 flex max-w-2xl flex-row items-center justify-center gap-4 sm:mt-8 sm:gap-8"
         aria-live="polite"
       >
         <ObjectPicture
@@ -628,14 +674,14 @@ export function QuizStage({
           size="lg"
         />
 
-        <div className="text-center sm:text-left">
-          <p className="font-display text-lg font-medium text-slate-600">
+        <div className="min-w-0 text-left">
+          <p className="font-display text-sm font-medium text-slate-600 sm:text-lg">
             What is
           </p>
-          <h1 className="font-display mt-0.5 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl [text-wrap:balance]">
+          <h1 className="font-display text-3xl font-bold leading-tight tracking-tight text-slate-900 sm:text-5xl [text-wrap:balance]">
             {question.indonesian}
           </h1>
-          <p className="font-display mt-0.5 text-lg font-medium text-slate-600">
+          <p className="font-display text-sm font-medium text-slate-600 sm:text-lg">
             in English?
           </p>
 
@@ -645,7 +691,7 @@ export function QuizStage({
               unlockAudioPlayback();
               playQuestionAudio(question.indonesian, false);
             }}
-            className={`mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-200 ${
+            className={`mt-2.5 inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-200 sm:mt-4 sm:px-4 sm:text-sm ${
               isQuestionPlaying || isQuestionLoading
                 ? 'border-sky-400 bg-sky-50 text-sky-800'
                 : 'border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50'
@@ -654,18 +700,18 @@ export function QuizStage({
             {isQuestionLoading ? (
               <Loader2 className="h-4 w-4 animate-spin text-sky-700" aria-hidden="true" />
             ) : isQuestionPlaying ? (
-              <SoundWave className="h-4 gap-0.5 text-sky-600" barClassName="w-1 bg-sky-600" />
+              <SoundWave className="h-3.5 gap-0.5 text-sky-600" barClassName="w-1 bg-sky-600" />
             ) : (
-              <RotateCcw className="h-4 w-4 text-sky-700" aria-hidden="true" />
+              <RotateCcw className="h-3.5 w-3.5 text-sky-700 sm:h-4 sm:w-4" aria-hidden="true" />
             )}
             <span>
-              {isQuestionPlaying ? 'Reading question...' : 'Replay Question'}
+              {isQuestionPlaying ? 'Reading...' : 'Replay Question'}
             </span>
           </button>
         </div>
       </section>
 
-      <p className="mt-5 text-center text-sm text-slate-500">
+      <p className="mt-4 text-center text-xs text-slate-500 sm:mt-5 sm:text-sm">
         {submitted
           ? 'Tap any speaker button to hear and compare the English words.'
           : 'Tap each speaker button to listen. Choose the matching English sound.'}
@@ -674,7 +720,7 @@ export function QuizStage({
       {audioError && (
         <div
           role="alert"
-          className="mx-auto mt-4 flex max-w-2xl items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-900"
+          className="mx-auto mt-3 flex max-w-2xl items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-sm text-amber-900"
         >
           <AlertCircle className="h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
           <span>{audioError}</span>
@@ -682,7 +728,7 @@ export function QuizStage({
       )}
 
       <section
-        className="mx-auto mt-5 grid max-w-2xl grid-cols-2 gap-4 sm:mt-6 sm:gap-5"
+        className="mx-auto mt-3.5 grid max-w-2xl grid-cols-2 gap-3 sm:mt-6 sm:gap-5"
         aria-label="Audio answer options"
       >
         {question.options.map((option, idx) => {
@@ -696,7 +742,7 @@ export function QuizStage({
           let cardClass =
             'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70';
           let circleClass = isPlaying ? palette.circleActive : palette.circleIdle;
-          let statusLabel = hasHeard ? 'Heard' : 'Tap to listen';
+          let statusLabel = hasHeard ? 'Heard' : 'Listen';
           let statusIcon: 'check' | 'none' | 'correct' | 'wrong' = hasHeard ? 'check' : 'none';
 
           if (!submitted && isSelected) {
@@ -713,19 +759,19 @@ export function QuizStage({
             if (option.isCorrect) {
               cardClass = 'border-emerald-500 bg-emerald-50/90 ring-2 ring-emerald-200';
               circleClass = 'bg-emerald-600 text-white border-emerald-600';
-              statusLabel = 'Correct answer';
+              statusLabel = 'Correct';
               statusIcon = 'correct';
             } else if (isSelected && !option.isCorrect) {
               cardClass = 'border-rose-400 bg-rose-50/80 ring-2 ring-rose-200';
               circleClass = 'bg-rose-600 text-white border-rose-600';
-              statusLabel = 'Your choice';
+              statusLabel = 'Your pick';
               statusIcon = 'wrong';
             } else {
               cardClass = 'border-slate-200 bg-white/80 hover:bg-white';
               circleClass = isPlaying
                 ? palette.circleActive
                 : 'bg-slate-100 text-slate-600 border-slate-200';
-              statusLabel = isPlaying ? 'Playing...' : 'Tap to hear';
+              statusLabel = isPlaying ? 'Playing...' : 'Hear';
               statusIcon = 'none';
             }
           }
@@ -741,11 +787,11 @@ export function QuizStage({
               onClick={() => playOptionAudio(option)}
               aria-label={accessibleLabel}
               aria-pressed={!submitted ? isSelected : undefined}
-              className={`group relative flex min-h-[164px] flex-col items-center justify-between rounded-3xl border-2 p-5 text-center shadow-[0_5px_0_rgba(15,23,42,0.06)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300 active:translate-y-0.5 active:shadow-[0_2px_0_rgba(15,23,42,0.06)] sm:min-h-[188px] sm:p-6 ${cardClass}`}
+              className={`group relative flex min-h-[132px] flex-col items-center justify-between rounded-3xl border-2 p-3.5 text-center shadow-[0_4px_0_rgba(15,23,42,0.06)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300 active:translate-y-0.5 active:shadow-[0_2px_0_rgba(15,23,42,0.06)] sm:min-h-[176px] sm:p-5 md:min-h-[192px] md:p-6 ${cardClass}`}
             >
-              <div className="flex w-full items-center justify-between">
+              <div className="flex w-full items-center justify-between gap-1">
                 <span
-                  className={`font-display text-2xl font-bold leading-none sm:text-3xl ${
+                  className={`font-display text-xl font-bold leading-none sm:text-3xl ${
                     submitted && option.isCorrect
                       ? 'text-emerald-700'
                       : submitted && isSelected && !option.isCorrect
@@ -757,7 +803,7 @@ export function QuizStage({
                 </span>
 
                 <span
-                  className={`inline-flex items-center gap-1 text-xs font-semibold sm:text-sm ${
+                  className={`inline-flex items-center gap-1 text-[11px] font-semibold sm:text-sm ${
                     submitted && option.isCorrect
                       ? 'text-emerald-800'
                       : submitted && isSelected && !option.isCorrect
@@ -768,36 +814,36 @@ export function QuizStage({
                   }`}
                 >
                   {statusIcon === 'correct' && (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 sm:h-4 sm:w-4" aria-hidden="true" />
                   )}
                   {statusIcon === 'wrong' && (
-                    <XCircle className="h-4 w-4 text-rose-700" aria-hidden="true" />
+                    <XCircle className="h-3.5 w-3.5 text-rose-700 sm:h-4 sm:w-4" aria-hidden="true" />
                   )}
                   {statusIcon === 'check' && (
-                    <Check className="h-4 w-4 text-slate-700" aria-hidden="true" />
+                    <Check className="h-3.5 w-3.5 text-slate-700 sm:h-4 sm:w-4" aria-hidden="true" />
                   )}
                   <span className="whitespace-nowrap">{statusLabel}</span>
                 </span>
               </div>
 
               <div
-                className={`my-2 flex h-16 w-16 items-center justify-center rounded-full border-2 transition-transform duration-150 group-hover:scale-105 sm:h-20 sm:w-20 ${circleClass}`}
+                className={`my-1.5 flex h-14 w-14 items-center justify-center rounded-full border-2 transition-transform duration-150 group-hover:scale-105 sm:my-2 sm:h-20 sm:w-20 ${circleClass}`}
                 aria-hidden="true"
               >
                 {isPlaying ? (
-                  <SoundWave className="h-7 gap-1 sm:h-8" barClassName={`w-1.5 ${palette.waveBar}`} />
+                  <SoundWave className="h-6 gap-1 sm:h-8" barClassName={`w-1.5 ${palette.waveBar}`} />
                 ) : (
-                  <Volume2 className="h-8 w-8 sm:h-10 sm:w-10" strokeWidth={2.2} />
+                  <Volume2 className="h-7 w-7 sm:h-10 sm:w-10" strokeWidth={2.2} />
                 )}
               </div>
 
-              <div className="min-h-[28px] w-full">
+              <div className="min-h-[22px] w-full sm:min-h-[28px]">
                 {submitted ? (
-                  <span className="font-display block text-lg font-bold text-slate-900 sm:text-xl">
+                  <span className="font-display block truncate text-base font-bold text-slate-900 sm:text-xl">
                     {option.word}
                   </span>
                 ) : (
-                  <span className="block text-sm font-medium text-slate-500">
+                  <span className="block text-xs font-medium text-slate-500 sm:text-sm">
                     {isPlaying ? 'Listening...' : 'Speaker'}
                   </span>
                 )}
@@ -807,14 +853,14 @@ export function QuizStage({
         })}
       </section>
 
-      <div className="mx-auto mt-8 max-w-2xl">
+      <div className="mx-auto mt-5 max-w-2xl sm:mt-8">
         {!submitted ? (
-          <div className="flex flex-col items-center gap-3">
+          <div className="flex flex-col items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={handleSubmit}
               disabled={!selectedLetter}
-              className="inline-flex min-h-[58px] w-full max-w-md items-center justify-center gap-2.5 rounded-2xl bg-sky-600 px-8 py-4 font-display text-lg font-semibold text-white shadow-[0_4px_0_rgba(3,105,161,0.45)] transition-all duration-150 hover:bg-sky-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300 active:translate-y-0.5 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none"
+              className="inline-flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl bg-sky-600 px-6 py-3.5 font-display text-lg font-semibold text-white shadow-[0_4px_0_rgba(3,105,161,0.45)] transition-all duration-150 hover:bg-sky-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-sky-300 active:translate-y-0.5 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none sm:min-h-[58px] sm:max-w-md sm:px-8 sm:py-4"
             >
               <span>
                 {selectedLetter
@@ -822,7 +868,7 @@ export function QuizStage({
                   : 'Submit Answer'}
               </span>
             </button>
-            <p className="text-center text-sm text-slate-500">
+            <p className="text-center text-xs text-slate-500 sm:text-sm">
               Listened to {heardLetters.length} of 4 speaker buttons
             </p>
           </div>

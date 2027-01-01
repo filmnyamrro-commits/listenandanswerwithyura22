@@ -96,9 +96,9 @@ export default function App() {
   const bestScore = stored.progress[activeCategoryId]?.bestScore ?? 0;
 
   return (
-    <div className="min-h-screen bg-[#F4F7FB] text-slate-900">
-      <header className="border-b border-slate-200/80 bg-white/90 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-8 px-5 sm:px-8">
+    <div className="min-h-dvh bg-[#F4F7FB] text-slate-900 pb-safe px-safe">
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-sm pt-safe">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:h-16 sm:gap-8 sm:px-8">
           <button
             type="button"
             onClick={handleGoHome}

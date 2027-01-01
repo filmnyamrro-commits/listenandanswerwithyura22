@@ -189,11 +189,11 @@ export function ObjectPicture({ wordKey, alt, size = 'lg' }: ObjectPictureProps)
 
   const containerClass =
     size === 'lg'
-      ? 'flex h-32 w-32 sm:h-36 sm:w-36 items-center justify-center rounded-3xl border-2 border-slate-200 bg-white shadow-[0_4px_0_rgba(15,23,42,0.05)] select-none shrink-0'
+      ? 'flex h-24 w-24 sm:h-32 sm:w-32 md:h-36 md:w-36 items-center justify-center rounded-3xl border-2 border-slate-200 bg-white shadow-[0_4px_0_rgba(15,23,42,0.05)] select-none shrink-0'
       : 'flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 select-none shrink-0';
 
   if (swatch) {
-    const circleClass = size === 'lg' ? 'h-20 w-20 sm:h-24 sm:w-24' : 'h-6 w-6';
+    const circleClass = size === 'lg' ? 'h-14 w-14 sm:h-20 sm:w-20 md:h-24 md:w-24' : 'h-6 w-6';
     return (
       <div className={containerClass} role="img" aria-label={alt}>
         <span
@@ -208,7 +208,7 @@ export function ObjectPicture({ wordKey, alt, size = 'lg' }: ObjectPictureProps)
   }
 
   if (isCustomSvg) {
-    const svgClass = size === 'lg' ? 'h-24 w-24 sm:h-28 sm:w-28' : 'h-8 w-8';
+    const svgClass = size === 'lg' ? 'h-18 w-18 sm:h-24 sm:w-24 md:h-28 md:w-28' : 'h-8 w-8';
     return (
       <div className={containerClass} role="img" aria-label={alt}>
         <CustomObjectSvg wordKey={key} className={svgClass} />
@@ -217,7 +217,7 @@ export function ObjectPicture({ wordKey, alt, size = 'lg' }: ObjectPictureProps)
   }
 
   const textClass =
-    size === 'lg' ? 'text-7xl leading-none sm:text-8xl' : 'text-2xl leading-none';
+    size === 'lg' ? 'text-6xl leading-none sm:text-7xl md:text-8xl' : 'text-2xl leading-none';
 
   return (
     <div className={containerClass} role="img" aria-label={alt}>
