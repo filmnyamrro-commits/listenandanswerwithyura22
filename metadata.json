@@ -1,0 +1,6 @@
+{
+  "name": "HearWord",
+  "description": "An audio-based English vocabulary listening quiz for children aged 4 to 8 with four speaker choices per question.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
