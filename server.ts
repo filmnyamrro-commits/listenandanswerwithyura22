@@ -18,42 +18,42 @@ const VOICE_PERSONAS: Record<VoiceId, VoicePersona> = {
   male: {
     baseVoice: 'Fenrir',
     normalStyle:
-      'Warm, deep, clear adult male English teacher speaking distinctly for young children aged 4 to 8',
+      'Deep, resonant, warm 40-year-old adult man teacher with a clearly masculine baritone voice. Steady, friendly, crystal-clear English delivery for children aged 4 to 8.',
     slowStyle:
-      'Warm, deep, clear adult male English teacher speaking very slowly and carefully for young children aged 4 to 8',
+      'Deep, resonant, warm 40-year-old adult man teacher with a clearly masculine baritone voice speaking very slowly and distinctly for children aged 4 to 8.',
   },
   female: {
     baseVoice: 'Kore',
     normalStyle:
-      'Warm, bright, friendly adult female English teacher speaking clearly and gently for young children aged 4 to 8',
+      'Warm, friendly 35-year-old adult woman elementary school teacher with a natural mid-range female voice. Clear, calm, encouraging delivery for children aged 4 to 8.',
     slowStyle:
-      'Warm, bright, friendly adult female English teacher speaking very slowly and carefully for young children aged 4 to 8',
+      'Warm, friendly 35-year-old adult woman elementary school teacher with a natural mid-range female voice speaking very slowly and distinctly for children aged 4 to 8.',
   },
   boy: {
     baseVoice: 'Puck',
     normalStyle:
-      'Cheerful, bright 8-year-old boy with a clear youthful higher-pitched voice pronouncing English clearly for kids',
+      'Cheerful, playful, energetic 8-year-old young boy with a genuinely high, light, boyish child voice. Clearly a young child speaking brightly, never sounding like an adult.',
     slowStyle:
-      'Cheerful, bright 8-year-old boy with a clear youthful higher-pitched voice speaking very slowly and distinctly for kids',
+      'Cheerful, playful 8-year-old young boy with a genuinely high, light, boyish child voice speaking slowly and clearly for friends aged 4 to 8.',
   },
   girl: {
     baseVoice: 'Zephyr',
     normalStyle:
-      'Sweet, cheerful 7-year-old girl with a light youthful child voice pronouncing English clearly for kids',
+      'Sweet, bubbly, cheerful 6-year-old little girl with a genuinely high, airy, youthful child voice. Clearly much younger and lighter than an adult woman.',
     slowStyle:
-      'Sweet, cheerful 7-year-old girl with a light youthful child voice speaking very slowly and distinctly for kids',
+      'Sweet, cheerful 6-year-old little girl with a genuinely high, airy, youthful child voice speaking slowly and clearly for friends aged 4 to 8.',
   },
   elderly: {
     baseVoice: 'Charon',
     normalStyle:
-      'Kind, gentle, warm elderly grandparent with a soft, calm, older voice speaking clearly for young children',
+      'Kind, gentle 78-year-old elderly grandparent with a soft, mature, slightly weathered and raspy older voice. Unhurried, warm, loving storyteller pace.',
     slowStyle:
-      'Kind, gentle, warm elderly grandparent with a soft, calm, older voice speaking very slowly and carefully for young children',
+      'Kind, gentle 78-year-old elderly grandparent with a soft, mature, slightly weathered and raspy older voice speaking very slowly and tenderly.',
   },
 };
 
 const VALID_VOICE_IDS = new Set<string>(Object.keys(VOICE_PERSONAS));
-const MAX_CACHE_ENTRIES = 450;
+const MAX_CACHE_ENTRIES = 600;
 const audioCache = new Map<string, Buffer>();
 
 // Audio TTS requires v1beta (SDK 3.0+ defaults to v1).
@@ -247,6 +247,17 @@ async function startServer(): Promise<void> {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
   app.use(express.json({ limit: '16kb' }));
+
+  app.get('/api/tts/status', (_req: Request, res: Response) => {
+    const available = Boolean(process.env.GEMINI_API_KEY);
+    res.json({
+      available,
+      voices: Object.entries(VOICE_PERSONAS).map(([id, persona]) => ({
+        id,
+        baseVoice: persona.baseVoice,
+      })),
+    });
+  });
 
   app.post('/api/tts', async (req: Request, res: Response) => {
     try {

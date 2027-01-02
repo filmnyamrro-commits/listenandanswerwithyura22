@@ -23,14 +23,17 @@ import {
   type VoiceId,
 } from '../data/voices';
 import {
+  getVoiceEngineStatus,
   initSpeechVoices,
-  isSpeechSupported,
   playFeedbackTone,
+  prefetchVoiceover,
   speakEnglish,
   speakIndonesianQuestion,
   stopSpeech,
+  subscribeVoiceEngineStatus,
   unlockAudioPlayback,
   type SpeechSpeed,
+  type VoiceEngineStatus,
 } from '../lib/speech';
 import { ObjectPicture } from './ObjectPicture';
 import { SoundWave } from './SoundWave';
@@ -163,8 +166,14 @@ export function QuizStage({
   const [activeAudioStatus, setActiveAudioStatus] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [audioError, setAudioError] = useState<string | null>(null);
 
+  const [voiceEngineStatus, setVoiceEngineStatus] = useState<VoiceEngineStatus>(() =>
+    getVoiceEngineStatus()
+  );
   const revealTimerRef = useRef<number | null>(null);
-  const speechSupported = isSpeechSupported();
+  const speechSupported =
+    voiceEngineStatus.mode === 'studio-tts' ||
+    voiceEngineStatus.mode === 'checking' ||
+    (typeof window !== 'undefined' && 'speechSynthesis' in window);
 
   const question = questions[currentIndex];
   const totalQuestions = questions.length;
@@ -190,7 +199,9 @@ export function QuizStage({
 
   useEffect(() => {
     initSpeechVoices();
+    const unsubscribe = subscribeVoiceEngineStatus(setVoiceEngineStatus);
     return () => {
+      unsubscribe();
       stopSpeech();
       if (revealTimerRef.current !== null) {
         window.clearTimeout(revealTimerRef.current);
@@ -211,6 +222,10 @@ export function QuizStage({
       setAudioError(null);
       speakIndonesianQuestion(indonesianWord, voiceId, speed, {
         silentAutoplay,
+        onLoading: () => {
+          setActiveAudioSlot('question');
+          setActiveAudioStatus('loading');
+        },
         onStart: () => {
           setActiveAudioSlot('question');
           setActiveAudioStatus('playing');
@@ -245,6 +260,19 @@ export function QuizStage({
     playQuestionAudio(question.indonesian, true);
   }, [question, currentIndex, voiceId, speed, submitted, playQuestionAudio]);
 
+  // Gently stagger prefetch of the four answer words when studio TTS is ready
+  useEffect(() => {
+    if (!question || submitted || voiceEngineStatus.mode !== 'studio-tts') return;
+    const timers = question.options.map((opt, idx) =>
+      window.setTimeout(() => {
+        prefetchVoiceover(opt.word, voiceId, speed, 'word');
+      }, 500 + idx * 450)
+    );
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+    };
+  }, [question, submitted, voiceId, speed, voiceEngineStatus.mode]);
+
   const playOptionAudio = useCallback(
     (option: QuizOption) => {
       unlockAudioPlayback();
@@ -261,9 +289,13 @@ export function QuizStage({
         setSelectedLetter(option.letter);
       }
 
-      // Reusable native browser speech synthesis (en-US) connected to all 320 options
+      // Reusable voiceover engine connected to all 320 options
       speakEnglish(option.word, voiceId, speed, {
         mode: 'word',
+        onLoading: () => {
+          setActiveAudioSlot(option.letter);
+          setActiveAudioStatus('loading');
+        },
         onStart: () => {
           setActiveAudioSlot(option.letter);
           setActiveAudioStatus('playing');
@@ -291,6 +323,10 @@ export function QuizStage({
       setAudioError(null);
       speakEnglish(text, voiceId, speed, {
         mode: 'feedback',
+        onLoading: () => {
+          setActiveAudioSlot('feedback');
+          setActiveAudioStatus('loading');
+        },
         onStart: () => {
           setActiveAudioSlot('feedback');
           setActiveAudioStatus('playing');
@@ -319,6 +355,10 @@ export function QuizStage({
       setAudioError(null);
       speakEnglish(word, voiceId, speed, {
         mode: 'word',
+        onLoading: () => {
+          setActiveAudioSlot('reveal');
+          setActiveAudioStatus('loading');
+        },
         onStart: () => {
           setActiveAudioSlot('reveal');
           setActiveAudioStatus('playing');
@@ -495,8 +535,14 @@ export function QuizStage({
     activeAudioSlot === 'question' && activeAudioStatus === 'loading';
   const isQuestionPlaying =
     activeAudioSlot === 'question' && activeAudioStatus === 'playing';
+  const isFeedbackLoading =
+    activeAudioSlot === 'feedback' && activeAudioStatus === 'loading';
   const isFeedbackPlaying =
     activeAudioSlot === 'feedback' && activeAudioStatus === 'playing';
+  const isRevealLoading =
+    activeAudioSlot === 'reveal' && activeAudioStatus === 'loading';
+  const isRevealPlaying =
+    activeAudioSlot === 'reveal' && activeAudioStatus === 'playing';
 
   return (
     <main className="mx-auto w-full max-w-4xl px-4 pb-10 pt-3 sm:px-8 sm:pb-14 sm:pt-6">
@@ -735,24 +781,27 @@ export function QuizStage({
           const letter = OPTION_LETTERS[idx];
           const palette = LETTER_PALETTES[letter];
           const isSelected = activeSelectedLetter === option.letter;
+          const isLoading =
+            activeAudioSlot === option.letter && activeAudioStatus === 'loading';
           const isPlaying =
             activeAudioSlot === option.letter && activeAudioStatus === 'playing';
+          const isBusy = isLoading || isPlaying;
           const hasHeard = heardLetters.includes(option.letter);
 
           let cardClass =
             'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70';
-          let circleClass = isPlaying ? palette.circleActive : palette.circleIdle;
+          let circleClass = isBusy ? palette.circleActive : palette.circleIdle;
           let statusLabel = hasHeard ? 'Heard' : 'Listen';
           let statusIcon: 'check' | 'none' | 'correct' | 'wrong' = hasHeard ? 'check' : 'none';
 
           if (!submitted && isSelected) {
             cardClass = `${palette.selectedBorder} ${palette.selectedBg}`;
             circleClass = palette.circleActive;
-            statusLabel = isPlaying ? 'Playing...' : 'Selected';
-            statusIcon = isPlaying ? 'none' : 'check';
-          } else if (!submitted && isPlaying) {
+            statusLabel = isLoading ? 'Loading...' : isPlaying ? 'Playing...' : 'Selected';
+            statusIcon = isBusy ? 'none' : 'check';
+          } else if (!submitted && isBusy) {
             circleClass = palette.circleActive;
-            statusLabel = 'Playing...';
+            statusLabel = isLoading ? 'Loading...' : 'Playing...';
           }
 
           if (submitted) {
@@ -768,10 +817,10 @@ export function QuizStage({
               statusIcon = 'wrong';
             } else {
               cardClass = 'border-slate-200 bg-white/80 hover:bg-white';
-              circleClass = isPlaying
+              circleClass = isBusy
                 ? palette.circleActive
                 : 'bg-slate-100 text-slate-600 border-slate-200';
-              statusLabel = isPlaying ? 'Playing...' : 'Hear';
+              statusLabel = isLoading ? 'Loading...' : isPlaying ? 'Playing...' : 'Hear';
               statusIcon = 'none';
             }
           }
@@ -830,7 +879,9 @@ export function QuizStage({
                 className={`my-1.5 flex h-14 w-14 items-center justify-center rounded-full border-2 transition-transform duration-150 group-hover:scale-105 sm:my-2 sm:h-20 sm:w-20 ${circleClass}`}
                 aria-hidden="true"
               >
-                {isPlaying ? (
+                {isLoading ? (
+                  <Loader2 className="h-7 w-7 animate-spin sm:h-9 sm:w-9" />
+                ) : isPlaying ? (
                   <SoundWave className="h-6 gap-1 sm:h-8" barClassName={`w-1.5 ${palette.waveBar}`} />
                 ) : (
                   <Volume2 className="h-7 w-7 sm:h-10 sm:w-10" strokeWidth={2.2} />
@@ -844,7 +895,7 @@ export function QuizStage({
                   </span>
                 ) : (
                   <span className="block text-xs font-medium text-slate-500 sm:text-sm">
-                    {isPlaying ? 'Listening...' : 'Speaker'}
+                    {isLoading ? 'Loading...' : isPlaying ? 'Listening...' : 'Speaker'}
                   </span>
                 )}
               </div>
@@ -946,13 +997,19 @@ export function QuizStage({
                     }}
                     className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 whitespace-nowrap transition-colors hover:border-sky-400 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
                   >
-                    {isFeedbackPlaying ? (
+                    {isFeedbackLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-sky-600" aria-hidden="true" />
+                    ) : isFeedbackPlaying ? (
                       <SoundWave className="h-4 gap-0.5 text-sky-600" barClassName="w-1 bg-sky-600" />
                     ) : (
                       <Volume2 className="h-4 w-4 text-sky-700" aria-hidden="true" />
                     )}
                     <span>
-                      {isFeedbackPlaying ? 'Speaking...' : 'Replay Feedback'}
+                      {isFeedbackLoading
+                        ? 'Loading...'
+                        : isFeedbackPlaying
+                          ? 'Speaking...'
+                          : 'Replay Feedback'}
                     </span>
                   </button>
                 )}
@@ -962,12 +1019,14 @@ export function QuizStage({
                   onClick={() => playCorrectRevealAudio(question.correctEnglish)}
                   className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-900 whitespace-nowrap transition-colors hover:border-sky-400 hover:bg-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
                 >
-                  {activeAudioSlot === 'reveal' && activeAudioStatus === 'playing' ? (
+                  {isRevealLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-sky-600" aria-hidden="true" />
+                  ) : isRevealPlaying ? (
                     <SoundWave className="h-4 gap-0.5 text-sky-600" barClassName="w-1 bg-sky-600" />
                   ) : (
                     <RotateCcw className="h-4 w-4 text-sky-700" aria-hidden="true" />
                   )}
-                  <span>Play Word</span>
+                  <span>{isRevealLoading ? 'Loading...' : 'Play Word'}</span>
                 </button>
               </div>
 

@@ -1,9 +1,15 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Volume2, ArrowRight, AlertCircle, Loader2, User } from 'lucide-react';
 import { CATEGORIES, type CategoryId } from '../data/vocabulary';
-import { getVoiceOption, type VoiceId } from '../data/voices';
+import { getVoiceOption, VOICE_OPTIONS, type VoiceId } from '../data/voices';
 import type { CategoryProgress } from '../lib/storage';
-import { speakEnglish, type SpeechSpeed } from '../lib/speech';
+import {
+  getVoiceEngineStatus,
+  speakEnglish,
+  subscribeVoiceEngineStatus,
+  type SpeechSpeed,
+  type VoiceEngineStatus,
+} from '../lib/speech';
 import { SoundWave } from './SoundWave';
 import { VoicePicker } from './VoicePicker';
 
@@ -71,8 +77,15 @@ export function CategoryHome({
     id: VoiceId | null;
     status: 'idle' | 'loading' | 'playing';
   }>({ id: null, status: 'idle' });
+  const [voiceEngineStatus, setVoiceEngineStatus] = useState<VoiceEngineStatus>(() =>
+    getVoiceEngineStatus()
+  );
   const [audioError, setAudioError] = useState<string | null>(null);
   const localRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return subscribeVoiceEngineStatus(setVoiceEngineStatus);
+  }, []);
 
   const assignInputRef = (node: HTMLInputElement | null) => {
     localRef.current = node;
@@ -106,6 +119,28 @@ export function CategoryHome({
   const isTestingCurrent =
     voiceState.id === voiceId && voiceState.status !== 'idle';
   const trimmedName = playerName.trim();
+
+  const fallbackMissingLabels = VOICE_OPTIONS.filter(
+    (option) => !voiceEngineStatus.profiles[option.id]?.isDistinct
+  ).map((option) => option.label);
+
+  const fallbackImperfectLabels = VOICE_OPTIONS.filter((option) => {
+    const profile = voiceEngineStatus.profiles[option.id];
+    return profile?.isDistinct && !profile.isGenuineMatch;
+  }).map((option) => option.label);
+
+  let voiceSummaryText = '5 distinct voices ready · Tap any choice to preview';
+  if (voiceEngineStatus.mode === 'checking') {
+    voiceSummaryText = 'Checking available voices...';
+  } else if (voiceEngineStatus.mode === 'browser-fallback') {
+    if (voiceEngineStatus.distinctCount === 5 && fallbackImperfectLabels.length === 0) {
+      voiceSummaryText = '5 distinct device voices ready · Tap any choice to preview';
+    } else if (voiceEngineStatus.distinctCount === 5) {
+      voiceSummaryText = `5 separate browser voices found · ${fallbackImperfectLabels.join(', ')} use closest match`;
+    } else {
+      voiceSummaryText = `${voiceEngineStatus.distinctCount} of 5 distinct voices available on this device`;
+    }
+  }
 
   return (
     <main className="mx-auto w-full max-w-5xl px-4 pb-12 pt-6 sm:px-8 sm:pb-16 sm:pt-12">
@@ -220,9 +255,7 @@ export function CategoryHome({
           >
             Voiceover
           </h2>
-          <p className="text-sm text-slate-500">
-            5 voices · Tap any choice to preview
-          </p>
+          <p className="text-sm text-slate-500">{voiceSummaryText}</p>
         </div>
 
         <VoicePicker
@@ -230,6 +263,15 @@ export function CategoryHome({
           activeVoiceState={voiceState}
           onSelectVoice={handleSelectVoice}
         />
+
+        {voiceEngineStatus.mode === 'browser-fallback' &&
+          fallbackMissingLabels.length > 0 && (
+            <p className="mt-3 text-xs leading-relaxed text-amber-800">
+              This device&apos;s built-in browser speech does not include separate voices for{' '}
+              {fallbackMissingLabels.join(', ')}. Those choices share the closest installed
+              voice on this browser.
+            </p>
+          )}
 
         {audioError && (
           <div
