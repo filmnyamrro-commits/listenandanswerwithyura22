@@ -26,7 +26,6 @@ import {
   getVoiceEngineStatus,
   initSpeechVoices,
   playFeedbackTone,
-  prefetchVoiceover,
   speakEnglish,
   speakIndonesianQuestion,
   stopSpeech,
@@ -259,19 +258,6 @@ export function QuizStage({
     autoReadKeyRef.current = key;
     playQuestionAudio(question.indonesian, true);
   }, [question, currentIndex, voiceId, speed, submitted, playQuestionAudio]);
-
-  // Gently stagger prefetch of the four answer words when studio TTS is ready
-  useEffect(() => {
-    if (!question || submitted || voiceEngineStatus.mode !== 'studio-tts') return;
-    const timers = question.options.map((opt, idx) =>
-      window.setTimeout(() => {
-        prefetchVoiceover(opt.word, voiceId, speed, 'word');
-      }, 500 + idx * 450)
-    );
-    return () => {
-      timers.forEach((timerId) => window.clearTimeout(timerId));
-    };
-  }, [question, submitted, voiceId, speed, voiceEngineStatus.mode]);
 
   const playOptionAudio = useCallback(
     (option: QuizOption) => {

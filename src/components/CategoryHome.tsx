@@ -124,22 +124,11 @@ export function CategoryHome({
     (option) => !voiceEngineStatus.profiles[option.id]?.isDistinct
   ).map((option) => option.label);
 
-  const fallbackImperfectLabels = VOICE_OPTIONS.filter((option) => {
-    const profile = voiceEngineStatus.profiles[option.id];
-    return profile?.isDistinct && !profile.isGenuineMatch;
-  }).map((option) => option.label);
-
   let voiceSummaryText = '5 distinct voices ready · Tap any choice to preview';
   if (voiceEngineStatus.mode === 'checking') {
     voiceSummaryText = 'Checking available voices...';
   } else if (voiceEngineStatus.mode === 'browser-fallback') {
-    if (voiceEngineStatus.distinctCount === 5 && fallbackImperfectLabels.length === 0) {
-      voiceSummaryText = '5 distinct device voices ready · Tap any choice to preview';
-    } else if (voiceEngineStatus.distinctCount === 5) {
-      voiceSummaryText = `5 separate browser voices found · ${fallbackImperfectLabels.join(', ')} use closest match`;
-    } else {
-      voiceSummaryText = `${voiceEngineStatus.distinctCount} of 5 distinct voices available on this device`;
-    }
+    voiceSummaryText = 'Using device browser voices';
   }
 
   return (
@@ -264,14 +253,17 @@ export function CategoryHome({
           onSelectVoice={handleSelectVoice}
         />
 
-        {voiceEngineStatus.mode === 'browser-fallback' &&
-          fallbackMissingLabels.length > 0 && (
-            <p className="mt-3 text-xs leading-relaxed text-amber-800">
-              This device&apos;s built-in browser speech does not include separate voices for{' '}
-              {fallbackMissingLabels.join(', ')}. Those choices share the closest installed
-              voice on this browser.
-            </p>
-          )}
+        {voiceEngineStatus.mode === 'browser-fallback' && (
+          <p className="mt-3 text-xs leading-relaxed text-amber-800">
+            The server voice service is not active on this address, so this device is
+            using built-in browser voices
+            {fallbackMissingLabels.length > 0
+              ? ` (missing separate voices for ${fallbackMissingLabels.join(', ')})`
+              : ''}
+            . Child and grandparent voices require the server voice service to sound
+            authentic.
+          </p>
+        )}
 
         {audioError && (
           <div

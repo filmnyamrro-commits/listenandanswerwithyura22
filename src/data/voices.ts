@@ -11,31 +11,31 @@ export const VOICE_OPTIONS: ReadonlyArray<VoiceOption> = [
   {
     id: 'female',
     label: 'Female',
-    description: 'Warm woman teacher',
+    description: 'Adult woman',
     samplePhrase: 'Hello! Let us listen together.',
   },
   {
     id: 'male',
     label: 'Male',
-    description: 'Clear man teacher',
+    description: 'Adult man',
     samplePhrase: 'Hello! Ready to listen closely?',
   },
   {
     id: 'boy',
     label: 'Boy',
-    description: 'Cheerful young boy',
+    description: 'Young boy child',
     samplePhrase: 'Hi there! Let us play!',
   },
   {
     id: 'girl',
     label: 'Girl',
-    description: 'Bright young girl',
+    description: 'Young girl child',
     samplePhrase: 'Hi friend! Listen carefully!',
   },
   {
     id: 'elderly',
     label: 'Elderly',
-    description: 'Gentle grandparent',
+    description: 'Grandpa voice',
     samplePhrase: 'Hello dear! Listen gently.',
   },
 ];
